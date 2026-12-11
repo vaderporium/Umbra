@@ -35,7 +35,7 @@
         localStorage.removeItem("umbra_ollama_host");
         savedHost = null;
     }
-    let ollamaHost = savedHost || CONFIG.OLLAMA_HOST;
+    let ollamaHost = (savedHost || CONFIG.OLLAMA_HOST).replace(/\/api\/.*$/, "").replace(/\/+$/, "");
 
     // --- 1. GitHub OAuth Flow ---
     function initAuth() {
@@ -350,7 +350,7 @@
     });
 
     saveHostBtn.addEventListener("click", () => {
-        const newHost = ollamaHostInput.value.trim().replace(/\/$/, "");
+        const newHost = ollamaHostInput.value.trim().replace(/\/api\/.*$/, "").replace(/\/+$/, "");
         if (newHost) {
             ollamaHost = newHost;
             localStorage.setItem("umbra_ollama_host", ollamaHost);
