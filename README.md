@@ -36,3 +36,15 @@ OLLAMA_ORIGINS="https://umbra.vaderporium.com" ollama serve
 ### 3. Deploy to Your Subdomain
 1. Push `index.html`, `styles.css`, `app.js`, `app.config.example.js`, `.gitignore`, and `README.md` to your public GitHub repository.
 2. `app.config.js` and `callback/` must be pushed too.
+
+## Finch voice (optional)
+Umbra speaks in Finch Cawdore's voice from DoTell when the voice server is running on the PC;
+otherwise it falls back to the browser's voice.
+
+- `voice_server/finch_server.py`: Chatterbox (DoTell's `dotell_voice\venv`) cloning
+  `DoTell-Godot\data\voice\refs_v2\finch.wav`, Finch's DoTell settings (exaggeration 0.75).
+- Start: double-click `voice_server\start_finch_voice.bat` and leave the window open. It also
+  runs `tailscale serve --bg --https=8443 http://127.0.0.1:5055`, so the site reaches it at
+  `https://devan-server.tail56690d.ts.net:8443` (`VOICE_HOST` in `app.config.js`).
+- About 5-10 s before the first sentence on the RTX 2060; later sentences are voiced while the
+  previous one plays. Close the window to free the GPU.

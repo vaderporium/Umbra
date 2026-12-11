@@ -4,5 +4,6 @@ const APP_CONFIG = {
     GITHUB_CLIENT_ID: "Ov23ctG02H1FYhgbn0QY",
     REDIRECT_URI: "https://umbra.vaderporium.com/callback",
     OLLAMA_HOST: "https://devan-server.tail56690d.ts.net",
-    DEFAULT_MODEL: "gemma4:e2b"
+    DEFAULT_MODEL: "gemma4:e2b",
+    VOICE_HOST: "https://devan-server.tail56690d.ts.net:8443"  // Finch voice server (voice_server/); empty = browser voice only
 };

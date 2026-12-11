@@ -4,7 +4,8 @@
         GITHUB_CLIENT_ID: "Ov23ctG02H1FYhgbn0QY",
         REDIRECT_URI: "https://umbra.vaderporium.com/callback",
         OLLAMA_HOST: "https://devan-server.tail56690d.ts.net",
-        DEFAULT_MODEL: "gemma4:e2b"
+        DEFAULT_MODEL: "gemma4:e2b",
+        VOICE_HOST: "https://devan-server.tail56690d.ts.net:8443"  // Finch voice server (voice_server/); empty = browser voice only
     };
 
     // DOM Elements
@@ -305,30 +306,89 @@
         }
     }
 
-    function speakText(text) {
-        if (!("speechSynthesis" in window) || !text.trim()) return;
-        window.speechSynthesis.cancel();
-        isSpeaking = true;
-        setStatus("Speaking...", "speaking");
-        wave.start();
+    // --- Finch voice (Chatterbox server on the PC), browser voice as fallback ---
+    const VOICE_HOST = (CONFIG.VOICE_HOST || "").replace(/\/+$/, "");
+    let audioCtx = null, analyser = null, currentSource = null;
+    let finchOk = null, finchCheckedAt = 0, speakToken = 0;
 
-        // Release the mic first: on iPhone, speech played while the mic is open
-        // is routed to the quiet earpiece or muted entirely.
-        if (recognition && isAlwaysListening) {
-            try { recognition.abort(); } catch (_) {}
+    function unlockAudio() {
+        try {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 128;
+                analyser.connect(audioCtx.destination);
+            }
+            if (audioCtx.state === "suspended") audioCtx.resume();
+            const b = audioCtx.createBuffer(1, 1, 22050);   // silent tick unlocks iOS audio
+            const s = audioCtx.createBufferSource();
+            s.buffer = b; s.connect(audioCtx.destination); s.start(0);
+        } catch (_) {}
+    }
+
+    async function checkFinch() {
+        if (!VOICE_HOST) return false;
+        if (finchOk !== null && Date.now() - finchCheckedAt < 60000) return finchOk;
+        finchCheckedAt = Date.now();
+        try {
+            const ctl = new AbortController();
+            const t = setTimeout(() => ctl.abort(), 3000);
+            const r = await fetch(`${VOICE_HOST}/health`, { signal: ctl.signal });
+            clearTimeout(t);
+            const j = await r.json();
+            finchOk = !!(j.ok && j.ready);
+        } catch (_) {
+            finchOk = false;
         }
+        return finchOk;
+    }
 
-        const chunks = chunkText(text);
+    async function fetchFinch(text) {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 45000);
+        try {
+            const r = await fetch(`${VOICE_HOST}/tts`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text }),
+                signal: ctl.signal
+            });
+            if (!r.ok) throw new Error(`voice server ${r.status}`);
+            const data = await r.arrayBuffer();
+            return await new Promise((res, rej) => audioCtx.decodeAudioData(data, res, rej));
+        } finally {
+            clearTimeout(t);
+        }
+    }
+
+    function playBuffer(buf) {
+        return new Promise((resolve) => {
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(analyser);
+            src.onended = () => { if (currentSource === src) currentSource = null; resolve(); };
+            currentSource = src;
+            src.start(0);
+        });
+    }
+
+    function stopAllSpeech() {
+        speakToken++;
+        window.speechSynthesis.cancel();
+        if (currentSource) { try { currentSource.stop(); } catch (_) {} currentSource = null; }
+    }
+
+    // Browser voice for the chunks Finch couldn't do.
+    function speakBrowser(chunks, token) {
+        if (!("speechSynthesis" in window)) { finishSpeaking(); return; }
         const voice = pickVoice();
         let i = 0;
         const next = () => {
-            if (!isSpeaking) return;
+            if (token !== speakToken || !isSpeaking) return;
             if (i >= chunks.length) { finishSpeaking(); return; }
             const u = new SpeechSynthesisUtterance(chunks[i++]);
             if (voice) u.voice = voice;
-            u.rate = 1.02;
-            u.pitch = 1.0;
-            u.volume = 1.0;
+            u.rate = 1.02; u.pitch = 1.0; u.volume = 1.0;
             u.onboundary = () => wave.kick();
             u.onend = next;
             u.onerror = (e) => {
@@ -339,8 +399,64 @@
             };
             window.speechSynthesis.speak(u);
         };
-        // Give the mic a moment to close before speaking.
-        setTimeout(next, 350);
+        next();
+    }
+
+    async function speakFinch(chunks, token) {
+        // Voice the next sentence while the current one plays.
+        const pending = chunks.map(() => null);
+        const want = (i) => {
+            if (i < chunks.length && !pending[i]) pending[i] = fetchFinch(chunks[i]);
+            return pending[i];
+        };
+        setStatus("Finch is finding the words...", "speaking");
+        for (let i = 0; i < chunks.length; i++) {
+            let buf;
+            try {
+                buf = await want(i);
+            } catch (e) {
+                if (token !== speakToken) return;
+                finchOk = false; finchCheckedAt = Date.now();
+                appendSystemMessage("Finch voice unavailable, using the browser voice.");
+                wave.useAnalyser(null);
+                speakBrowser(chunks.slice(i), token);
+                return;
+            }
+            if (token !== speakToken) return;
+            want(i + 1);
+            setStatus("Speaking...", "speaking");
+            await playBuffer(buf);
+            if (token !== speakToken) return;
+        }
+        finishSpeaking();
+    }
+
+    async function speakText(text) {
+        if (!text.trim()) return;
+        stopAllSpeech();
+        const token = speakToken;
+        isSpeaking = true;
+        setStatus("Speaking...", "speaking");
+
+        // Release the mic first: on iPhone, speech played while the mic is open
+        // is routed to the quiet earpiece or muted entirely.
+        if (recognition && isAlwaysListening) {
+            try { recognition.abort(); } catch (_) {}
+        }
+
+        const chunks = chunkText(text);
+        const useFinch = audioCtx && await checkFinch();
+        if (token !== speakToken) return;
+        if (useFinch) {
+            if (audioCtx.state === "suspended") { try { await audioCtx.resume(); } catch (_) {} }
+            wave.useAnalyser(analyser);
+            wave.start();
+            speakFinch(chunks, token);
+        } else {
+            wave.useAnalyser(null);
+            wave.start();
+            setTimeout(() => speakBrowser(chunks, token), 350);   // let the mic close first
+        }
     }
 
     // --- Speaking wave visualizer ---
@@ -350,6 +466,7 @@
         const canvas = document.getElementById("tts-wave");
         const ctx = canvas ? canvas.getContext("2d") : null;
         let running = false, energy = 0, t = 0, raf = 0;
+        let an = null, freq = null;
         const BARS = 32;
         const levels = new Array(BARS).fill(0);
 
@@ -367,6 +484,7 @@
             ctx.clearRect(0, 0, w, h);
             t += 0.08;
             energy *= 0.93;
+            if (an) an.getByteFrequencyData(freq);
             const gap = w / BARS;
             const barW = gap * 0.55;
             const color = getComputedStyle(document.documentElement)
@@ -375,7 +493,16 @@
             for (let b = 0; b < BARS; b++) {
                 const center = 1 - Math.abs(b - BARS / 2) / (BARS / 2);
                 const wobble = (Math.sin(t * 1.7 + b * 0.55) + Math.sin(t * 2.9 + b * 1.3)) * 0.25 + 0.5;
-                const target = running ? (0.12 + energy * wobble) * (0.35 + 0.65 * center) : 0;
+                let target;
+                if (!running) {
+                    target = 0;
+                } else if (an) {
+                    // real audio: mirror the spectrum outward from the centre
+                    const k = Math.min(freq.length - 1, Math.floor(Math.abs(b - BARS / 2) * 1.4) + 1);
+                    target = Math.max(0.05, Math.pow(freq[k] / 255, 1.3)) * (0.45 + 0.55 * center);
+                } else {
+                    target = (0.12 + energy * wobble) * (0.35 + 0.65 * center);
+                }
                 levels[b] += (target - levels[b]) * 0.25;
                 const bh = Math.max(2, levels[b] * h);
                 const x = b * gap + (gap - barW) / 2;
@@ -400,6 +527,7 @@
                 if (!raf) raf = requestAnimationFrame(frame);
             },
             kick() { energy = Math.min(1, energy + 0.55); },
+            useAnalyser(node) { an = node; freq = node ? new Uint8Array(node.frequencyBinCount) : null; },
             stop() { running = false; }
         };
     })();
@@ -434,6 +562,7 @@
 
     micToggleBtn.addEventListener("click", () => {
         unlockTTS();
+        unlockAudio();
         if (isAlwaysListening) {
             stopListening();
         } else {
@@ -442,7 +571,7 @@
     });
 
     stopTtsBtn.addEventListener("click", () => {
-        window.speechSynthesis.cancel();
+        stopAllSpeech();
         isSpeaking = false;
         wave.stop();
         if (isAlwaysListening) {
@@ -465,6 +594,7 @@
 
     manualForm.addEventListener("submit", (e) => {
         unlockTTS();
+        unlockAudio();
         e.preventDefault();
         const text = manualInput.value;
         manualInput.value = "";
