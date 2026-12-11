@@ -264,43 +264,145 @@
     }
 
     // --- 4. Text-to-Speech (TTS) ---
-    function speakText(text) {
-        if (!("speechSynthesis" in window)) return;
-        window.speechSynthesis.cancel();
+    // iOS Safari only plays speech after a speak() call made inside a tap,
+    // so the first tap on the mic or Send "unlocks" it with a silent utterance.
+    let ttsUnlocked = false;
+    function unlockTTS() {
+        if (ttsUnlocked || !("speechSynthesis" in window)) return;
+        const u = new SpeechSynthesisUtterance(" ");
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+        ttsUnlocked = true;
+    }
 
-        // Pause recognition while speaking so mic doesn't pick up TTS output
+    function pickVoice() {
+        const voices = window.speechSynthesis.getVoices();
+        return voices.find(v => /en[-_]US/i.test(v.lang) && v.localService) ||
+               voices.find(v => /^en/i.test(v.lang)) || null;
+    }
+
+    // Split long replies: Chrome stops long utterances after ~15 seconds.
+    function chunkText(text) {
+        const parts = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
+        const chunks = [];
+        let cur = "";
+        for (const p of parts) {
+            if ((cur + p).length > 220 && cur) { chunks.push(cur.trim()); cur = ""; }
+            cur += p;
+        }
+        if (cur.trim()) chunks.push(cur.trim());
+        return chunks;
+    }
+
+    function finishSpeaking() {
+        isSpeaking = false;
+        wave.stop();
+        if (isAlwaysListening) {
+            setStatus("Listening (Always-On)...", "listening");
+            try { recognition.start(); } catch (_) {}
+        } else {
+            setStatus("Tap Mic to Start Always-Listening", "");
+        }
+    }
+
+    function speakText(text) {
+        if (!("speechSynthesis" in window) || !text.trim()) return;
+        window.speechSynthesis.cancel();
+        isSpeaking = true;
+        setStatus("Speaking...", "speaking");
+        wave.start();
+
+        // Release the mic first: on iPhone, speech played while the mic is open
+        // is routed to the quiet earpiece or muted entirely.
         if (recognition && isAlwaysListening) {
-            try { recognition.stop(); } catch (_) {}
+            try { recognition.abort(); } catch (_) {}
         }
 
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.rate = 1.02;
-        utterance.pitch = 1.0;
-
-        utterance.onstart = () => {
-            isSpeaking = true;
-            setStatus("Speaking...", "speaking");
+        const chunks = chunkText(text);
+        const voice = pickVoice();
+        let i = 0;
+        const next = () => {
+            if (!isSpeaking) return;
+            if (i >= chunks.length) { finishSpeaking(); return; }
+            const u = new SpeechSynthesisUtterance(chunks[i++]);
+            if (voice) u.voice = voice;
+            u.rate = 1.02;
+            u.pitch = 1.0;
+            u.volume = 1.0;
+            u.onboundary = () => wave.kick();
+            u.onend = next;
+            u.onerror = (e) => {
+                if (e.error !== "interrupted" && e.error !== "canceled") {
+                    appendSystemMessage(`Speech error: ${e.error}`);
+                }
+                finishSpeaking();
+            };
+            window.speechSynthesis.speak(u);
         };
-
-        utterance.onend = () => {
-            isSpeaking = false;
-            if (isAlwaysListening) {
-                setStatus("Listening (Always-On)...", "listening");
-                try { recognition.start(); } catch (_) {}
-            } else {
-                setStatus("Tap Mic to Start Always-Listening", "");
-            }
-        };
-
-        utterance.onerror = () => {
-            isSpeaking = false;
-            if (isAlwaysListening) {
-                try { recognition.start(); } catch (_) {}
-            }
-        };
-
-        window.speechSynthesis.speak(utterance);
+        // Give the mic a moment to close before speaking.
+        setTimeout(next, 350);
     }
+
+    // --- Speaking wave visualizer ---
+    // Browsers don't expose the speech audio itself, so the wave is driven by
+    // word timing from the speech engine plus a gentle idle motion.
+    const wave = (() => {
+        const canvas = document.getElementById("tts-wave");
+        const ctx = canvas ? canvas.getContext("2d") : null;
+        let running = false, energy = 0, t = 0, raf = 0;
+        const BARS = 32;
+        const levels = new Array(BARS).fill(0);
+
+        function resize() {
+            if (!canvas) return;
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = canvas.clientWidth * dpr;
+            canvas.height = canvas.clientHeight * dpr;
+        }
+        window.addEventListener("resize", resize);
+
+        function frame() {
+            if (!ctx) return;
+            const w = canvas.width, h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+            t += 0.08;
+            energy *= 0.93;
+            const gap = w / BARS;
+            const barW = gap * 0.55;
+            const color = getComputedStyle(document.documentElement)
+                .getPropertyValue("--status-speaking").trim() || "#60a5fa";
+            ctx.fillStyle = color;
+            for (let b = 0; b < BARS; b++) {
+                const center = 1 - Math.abs(b - BARS / 2) / (BARS / 2);
+                const wobble = (Math.sin(t * 1.7 + b * 0.55) + Math.sin(t * 2.9 + b * 1.3)) * 0.25 + 0.5;
+                const target = running ? (0.12 + energy * wobble) * (0.35 + 0.65 * center) : 0;
+                levels[b] += (target - levels[b]) * 0.25;
+                const bh = Math.max(2, levels[b] * h);
+                const x = b * gap + (gap - barW) / 2;
+                ctx.globalAlpha = 0.85;
+                ctx.fillRect(x, (h - bh) / 2, barW, bh);
+            }
+            if (running || levels.some(l => l > 0.01)) {
+                raf = requestAnimationFrame(frame);
+            } else {
+                canvas.classList.remove("active");
+                raf = 0;
+            }
+        }
+
+        return {
+            start() {
+                if (!canvas) return;
+                running = true;
+                energy = 0.6;
+                canvas.classList.add("active");
+                resize();
+                if (!raf) raf = requestAnimationFrame(frame);
+            },
+            kick() { energy = Math.min(1, energy + 0.55); },
+            stop() { running = false; }
+        };
+    })();
 
     // --- UI Helpers ---
     function setStatus(label, modeClass) {
@@ -331,6 +433,7 @@
     logoutBtn.addEventListener("click", logout);
 
     micToggleBtn.addEventListener("click", () => {
+        unlockTTS();
         if (isAlwaysListening) {
             stopListening();
         } else {
@@ -341,6 +444,7 @@
     stopTtsBtn.addEventListener("click", () => {
         window.speechSynthesis.cancel();
         isSpeaking = false;
+        wave.stop();
         if (isAlwaysListening) {
             setStatus("Listening (Always-On)...", "listening");
             try { recognition.start(); } catch (_) {}
@@ -360,6 +464,7 @@
     });
 
     manualForm.addEventListener("submit", (e) => {
+        unlockTTS();
         e.preventDefault();
         const text = manualInput.value;
         manualInput.value = "";

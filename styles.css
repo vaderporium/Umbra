@@ -315,3 +315,15 @@ select:focus, input[type="text"]:focus {
     flex: 1;
     min-width: 200px;
 }
+
+/* Speaking wave */
+.tts-wave {
+    width: min(320px, 80%);
+    height: 56px;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.tts-wave.active {
+    opacity: 1;
+}
