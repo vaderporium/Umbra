@@ -532,6 +532,139 @@
         };
     })();
 
+    // --- GPU status panel (from the voice server's GET /gpu, i.e. nvidia-smi on the PC) ---
+    const gpu = (() => {
+        const panel = document.getElementById("gpu-panel");
+        const toggle = document.getElementById("gpu-toggle-btn");
+        const canvas = document.getElementById("gpu-graph");
+        if (!panel || !canvas) return {};
+        const el = (id) => document.getElementById(id);
+        const POLL_MS = 2000, POINTS = 90;            // 90 x 2 s = 3 minutes
+        const hist = [];
+        let timer = 0, failures = 0;
+
+        let shown = true;
+        try { shown = localStorage.getItem("umbra_gpu_panel") !== "off"; } catch (_) {}
+        panel.classList.toggle("hidden", !shown);
+
+        toggle && toggle.addEventListener("click", () => {
+            shown = !shown;
+            panel.classList.toggle("hidden", !shown);
+            try { localStorage.setItem("umbra_gpu_panel", shown ? "on" : "off"); } catch (_) {}
+            if (shown) { draw(); poll(); }
+        });
+
+        function setVal(id, text, level) {
+            const n = el(id);
+            n.textContent = text;
+            n.classList.toggle("warn", level === 1);
+            n.classList.toggle("hot", level === 2);
+        }
+
+        function setState(text, cls) {
+            const s = el("gpu-state");
+            s.textContent = text;
+            s.className = "gpu-state" + (cls ? " " + cls : "");
+        }
+
+        function show(g) {
+            el("gpu-name").textContent = (g.name || "GPU").replace(/^NVIDIA\s+(GeForce\s+)?/i, "");
+            setVal("gpu-util", g.util == null ? "--" : `${Math.round(g.util)}%`);
+            if (g.mem_used != null && g.mem_total) {
+                const pct = g.mem_used / g.mem_total * 100;
+                setVal("gpu-mem", `${(g.mem_used / 1024).toFixed(1)}/${(g.mem_total / 1024).toFixed(0)} GB`,
+                       pct > 95 ? 2 : pct > 85 ? 1 : 0);
+            } else setVal("gpu-mem", "--");
+            setVal("gpu-temp", g.temp == null ? "--" : `${Math.round(g.temp)}°C`,
+                   g.temp >= 83 ? 2 : g.temp >= 75 ? 1 : 0);
+            setVal("gpu-power", g.power == null ? "--" : `${Math.round(g.power)} W`);
+            setVal("gpu-fan", g.fan == null ? "--" : `${Math.round(g.fan)}%`);
+        }
+
+        function resize() {
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(1, canvas.clientWidth * dpr);
+            canvas.height = Math.max(1, canvas.clientHeight * dpr);
+        }
+        window.addEventListener("resize", () => { resize(); draw(); });
+
+        function cssVar(name, fallback) {
+            return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+        }
+
+        function draw() {
+            if (!shown) return;
+            if (canvas.width !== Math.round(canvas.clientWidth * (window.devicePixelRatio || 1))) resize();
+            const ctx = canvas.getContext("2d");
+            const w = canvas.width, h = canvas.height, dpr = window.devicePixelRatio || 1;
+            ctx.clearRect(0, 0, w, h);
+            // grid at 25/50/75 %
+            ctx.strokeStyle = cssVar("--border-color", "#2f3545");
+            ctx.lineWidth = 1;
+            for (const f of [0.25, 0.5, 0.75]) {
+                ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke();
+            }
+            const line = (pick, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.6 * dpr;
+                ctx.beginPath();
+                let started = false;
+                hist.forEach((p, i) => {
+                    const v = pick(p);
+                    if (v == null || isNaN(v)) { started = false; return; }
+                    const x = w - (hist.length - 1 - i) * (w / (POINTS - 1));
+                    const y = h - Math.max(0, Math.min(100, v)) / 100 * (h - 2 * dpr) - dpr;
+                    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            };
+            line(p => p.temp == null ? null : (p.temp - 30) / 60 * 100, cssVar("--gpu-temp", "#f87171"));
+            line(p => p.mem, cssVar("--gpu-mem", "#60a5fa"));
+            line(p => p.util, cssVar("--gpu-util", "#c9a35c"));
+        }
+
+        async function poll() {
+            clearTimeout(timer);
+            const visible = shown && !document.hidden && !appInterface.classList.contains("hidden");
+            if (visible && VOICE_HOST) {
+                try {
+                    const ctl = new AbortController();
+                    const t = setTimeout(() => ctl.abort(), 4000);
+                    const r = await fetch(`${VOICE_HOST}/gpu`, { signal: ctl.signal, cache: "no-store" });
+                    clearTimeout(t);
+                    const d = await r.json();
+                    if (!d.ok || !d.gpus || !d.gpus.length) throw new Error(d.error || "no data");
+                    const g = d.gpus[0];
+                    show(g);
+                    hist.push({
+                        util: g.util,
+                        mem: g.mem_total ? g.mem_used / g.mem_total * 100 : null,
+                        temp: g.temp
+                    });
+                    if (hist.length > POINTS) hist.shift();
+                    failures = 0;
+                    setState("live", "live");
+                } catch (e) {
+                    failures++;
+                    if (failures >= 2) {
+                        setState("offline - start a voice or GPU server on the PC", "off");
+                        hist.push({ util: null, mem: null, temp: null });
+                        if (hist.length > POINTS) hist.shift();
+                    }
+                }
+                draw();
+            } else if (!VOICE_HOST) {
+                setState("no server set (VOICE_HOST)", "off");
+            }
+            timer = setTimeout(poll, failures >= 3 ? POLL_MS * 3 : POLL_MS);
+        }
+
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+        resize();
+        poll();
+        return { poll };
+    })();
+
     // --- UI Helpers ---
     function setStatus(label, modeClass) {
         statusText.textContent = label;

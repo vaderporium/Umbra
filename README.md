@@ -48,3 +48,13 @@ otherwise it falls back to the browser's voice.
   `https://devan-server.tail56690d.ts.net:8443` (`VOICE_HOST` in `app.config.js`).
 - About 5-10 s before the first sentence on the RTX 2060; later sentences are voiced while the
   previous one plays. Close the window to free the GPU.
+
+## GPU status panel
+The site shows the PC's GPU live (load, VRAM, temperature, power, fan) with a 3-minute graph.
+The GPU toggle button in the header hides or shows it (remembered per browser).
+
+- Data comes from `nvidia-smi` on the PC through `GET /gpu` on the voice server
+  (`voice_server/gpu_stats.py`), at the same address as the voice (`VOICE_HOST`).
+- Either voice launcher (`start_finch_voice.bat` or `start_pocket_voice.bat`) includes it.
+  For GPU status without a voice, run `voice_server\start_gpu_status.bat` instead
+  (same port, so run only one of the three).

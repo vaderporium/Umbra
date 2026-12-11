@@ -4,6 +4,7 @@ Speaks text in Finch Cawdore's voice from DoTell: Chatterbox cloning the DoTell
 reference clip, the same model and settings the game uses. Runs on this PC's GPU.
 
     POST /tts   {"text": "..."}  -> audio/wav
+    GET  /gpu                    -> GPU usage, VRAM, temperature, fan, power
     GET  /health                 -> {"ok": true, "voice": "finch"}
 
 Listens on 127.0.0.1:5055. Reach it from other devices through Tailscale:
@@ -12,6 +13,8 @@ Start it with start_finch_voice.bat.
 """
 import io, json, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import gpu_stats  # GET /gpu for Umbra's GPU panel
 
 import numpy as np
 import soundfile as sf
@@ -102,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health"):
             self._json(200, {"ok": True, "voice": "finch", "ready": model is not None})
+        elif self.path.rstrip("/") == "/gpu":
+            self._json(200, gpu_stats.read())
         else:
             self._json(404, {"error": "not found"})
 

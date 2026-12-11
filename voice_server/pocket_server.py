@@ -5,6 +5,7 @@ that runs on the CPU, so the GPU stays free for Ollama. It clones Finch from DoT
 reference clip.
 
     POST /tts   {"text": "..."}  -> audio/wav
+    GET  /gpu                    -> GPU usage, VRAM, temperature, fan, power
     GET  /health                 -> {"ok": true, "voice": "finch", "engine": "pocket-tts"}
 
 Listens on 127.0.0.1:5055 (same port as the Chatterbox server: run one or the other).
@@ -12,6 +13,8 @@ Start it with start_pocket_voice.bat.
 """
 import io, json, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import gpu_stats  # GET /gpu for Umbra's GPU panel
 
 import numpy as np
 import scipy.io.wavfile
@@ -83,6 +86,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health"):
             self._json(200, {"ok": True, "voice": "finch", "engine": "pocket-tts", "ready": voice is not None})
+        elif self.path.rstrip("/") == "/gpu":
+            self._json(200, gpu_stats.read())
         else:
             self._json(404, {"error": "not found"})
 

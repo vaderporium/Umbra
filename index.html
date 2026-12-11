@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UMBRA // Vaderporium Always-Listening Voice Interface</title>
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 
@@ -33,6 +33,7 @@
                 <select id="model-select" title="Ollama Model">
                     <option value="gemma4:e2b">gemma4:e2b</option>
                 </select>
+                <button id="gpu-toggle-btn" class="btn-secondary" title="Show or hide GPU status">GPU</button>
                 <button id="stop-tts-btn" class="btn-secondary" title="Stop Speaking">Mute TTS</button>
                 <button id="logout-btn" class="btn-secondary">Logout</button>
             </div>
@@ -43,6 +44,27 @@
             <input type="text" id="ollama-host-input" placeholder="https://devan-server.tail56690d.ts.net">
             <button id="save-host-btn" class="btn-secondary">Connect</button>
         </div>
+
+        <section id="gpu-panel" class="gpu-panel" aria-label="GPU status">
+            <div class="gpu-head">
+                <span id="gpu-name" class="gpu-name">GPU</span>
+                <span id="gpu-state" class="gpu-state">connecting...</span>
+            </div>
+            <div class="gpu-stats">
+                <div class="gpu-stat"><span class="gpu-label">Load</span><span id="gpu-util" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">VRAM</span><span id="gpu-mem" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">Temp</span><span id="gpu-temp" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">Power</span><span id="gpu-power" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">Fan</span><span id="gpu-fan" class="gpu-value">--</span></div>
+            </div>
+            <canvas id="gpu-graph" class="gpu-graph" aria-hidden="true"></canvas>
+            <div class="gpu-legend">
+                <span class="lg lg-util">Load %</span>
+                <span class="lg lg-mem">VRAM %</span>
+                <span class="lg lg-temp">Temp (30-90 &deg;C)</span>
+                <span class="lg-span">last 3 min</span>
+            </div>
+        </section>
 
         <section class="voice-stage">
             <button id="mic-toggle-btn" class="mic-button" aria-label="Toggle Always-Listening Microphone">
@@ -63,7 +85,7 @@
         </form>
     </main>
 
-    <script src="app.config.js?v=6"></script>
-    <script src="app.js?v=6"></script>
+    <script src="app.config.js?v=7"></script>
+    <script src="app.js?v=7"></script>
 </body>
 </html>

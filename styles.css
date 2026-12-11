@@ -327,3 +327,109 @@ select:focus, input[type="text"]:focus {
 .tts-wave.active {
     opacity: 1;
 }
+
+/* GPU status panel */
+:root {
+    --gpu-util: #c9a35c;
+    --gpu-mem: #60a5fa;
+    --gpu-temp: #f87171;
+}
+
+.gpu-panel {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.gpu-panel.hidden { display: none; }
+
+.gpu-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.gpu-name {
+    color: var(--accent-gold);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gpu-state { color: var(--text-muted); white-space: nowrap; }
+.gpu-state.live { color: var(--status-listening); }
+.gpu-state.off { color: var(--status-error); }
+
+.gpu-stats {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.4rem;
+}
+
+.gpu-stat {
+    background: var(--bg-panel);
+    border-radius: 6px;
+    padding: 0.35rem 0.4rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+}
+
+.gpu-label {
+    font-size: 0.62rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.gpu-value {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.gpu-value.warn { color: #fbbf24; }
+.gpu-value.hot { color: var(--status-error); }
+
+.gpu-graph {
+    width: 100%;
+    height: 70px;
+    display: block;
+}
+
+.gpu-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    font-size: 0.65rem;
+    color: var(--text-muted);
+}
+
+.gpu-legend .lg::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 2px;
+    margin-right: 4px;
+    vertical-align: middle;
+}
+
+.lg-util::before { background: var(--gpu-util); }
+.lg-mem::before { background: var(--gpu-mem); }
+.lg-temp::before { background: var(--gpu-temp); }
+.lg-span { margin-left: auto; }
+
+@media (max-width: 480px) {
+    .gpu-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
