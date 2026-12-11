@@ -3,6 +3,6 @@
 const APP_CONFIG = {
     GITHUB_CLIENT_ID: "Ov23ctG02H1FYhgbn0QY",
     REDIRECT_URI: "https://umbra.vaderporium.com/callback",
-    OLLAMA_HOST: "http://localhost:11434",
+    OLLAMA_HOST: "https://devan-server.tail56690d.ts.net",
     DEFAULT_MODEL: "gemma4:e2b"
 };
