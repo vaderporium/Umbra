@@ -1,0 +1,3 @@
+voice_server/.pocket-venv/
+voice_server/*.safetensors
+__pycache__/
