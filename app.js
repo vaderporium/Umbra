@@ -2,9 +2,8 @@
     // Fallback config if app.config.js is not present
     const CONFIG = window.APP_CONFIG || {
         GITHUB_CLIENT_ID: "Ov23ctG02H1FYhgbn0QY",
-        GITHUB_CLIENT_SECRET: "",
         REDIRECT_URI: "https://umbra.vaderporium.com/callback",
-        OLLAMA_HOST: "http://umbra.vaderporium.com:11434",
+        OLLAMA_HOST: "http://localhost:11434",
         DEFAULT_MODEL: "gemma4:e2b"
     };
 
@@ -30,7 +29,13 @@
     let isProcessing = false;
     let recognition = null;
     let conversationHistory = [];
-    let ollamaHost = localStorage.getItem("umbra_ollama_host") || CONFIG.OLLAMA_HOST;
+    let savedHost = localStorage.getItem("umbra_ollama_host");
+    // Drop the old, unreachable default (GitHub Pages can't serve Ollama)
+    if (savedHost && savedHost.includes("umbra.vaderporium.com")) {
+        localStorage.removeItem("umbra_ollama_host");
+        savedHost = null;
+    }
+    let ollamaHost = savedHost || CONFIG.OLLAMA_HOST;
 
     // --- 1. GitHub OAuth Flow ---
     function initAuth() {
