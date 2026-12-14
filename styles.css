@@ -433,3 +433,21 @@ select:focus, input[type="text"]:focus {
 @media (max-width: 480px) {
     .gpu-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* CPU & RAM status panel (mirrors the GPU panel) */
+:root {
+    --sys-cpu: #c9a35c;
+    --sys-ram: #34d399;
+    --sys-temp: #f87171;
+}
+
+.sys-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.lg-cpu::before { background: var(--sys-cpu); }
+.lg-ram::before { background: var(--sys-ram); }
+
+@media (max-width: 480px) {
+    .sys-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

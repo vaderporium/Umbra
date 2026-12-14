@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UMBRA // Vaderporium Always-Listening Voice Interface</title>
-    <link rel="stylesheet" href="styles.css?v=7">
+    <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 
@@ -34,6 +34,7 @@
                     <option value="gemma4:e2b">gemma4:e2b</option>
                 </select>
                 <button id="gpu-toggle-btn" class="btn-secondary" title="Show or hide GPU status">GPU</button>
+                <button id="sys-toggle-btn" class="btn-secondary" title="Show or hide CPU and RAM status">CPU</button>
                 <button id="stop-tts-btn" class="btn-secondary" title="Stop Speaking">Mute TTS</button>
                 <button id="logout-btn" class="btn-secondary">Logout</button>
             </div>
@@ -66,6 +67,26 @@
             </div>
         </section>
 
+        <section id="sys-panel" class="gpu-panel sys-panel" aria-label="CPU and RAM status">
+            <div class="gpu-head">
+                <span id="sys-name" class="gpu-name">CPU &amp; RAM</span>
+                <span id="sys-state" class="gpu-state">connecting...</span>
+            </div>
+            <div class="gpu-stats sys-stats">
+                <div class="gpu-stat"><span class="gpu-label">CPU</span><span id="sys-cpu" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">Speed</span><span id="sys-speed" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">Temp</span><span id="sys-temp" class="gpu-value">--</span></div>
+                <div class="gpu-stat"><span class="gpu-label">RAM</span><span id="sys-ram" class="gpu-value">--</span></div>
+            </div>
+            <canvas id="sys-graph" class="gpu-graph" aria-hidden="true"></canvas>
+            <div class="gpu-legend">
+                <span class="lg lg-cpu">CPU %</span>
+                <span class="lg lg-ram">RAM %</span>
+                <span class="lg lg-temp">Temp (30-90 &deg;C)</span>
+                <span class="lg-span">last 3 min</span>
+            </div>
+        </section>
+
         <section class="voice-stage">
             <button id="mic-toggle-btn" class="mic-button" aria-label="Toggle Always-Listening Microphone">
                 &#127908;
@@ -85,7 +106,7 @@
         </form>
     </main>
 
-    <script src="app.config.js?v=7"></script>
-    <script src="app.js?v=7"></script>
+    <script src="app.config.js?v=8"></script>
+    <script src="app.js?v=8"></script>
 </body>
 </html>

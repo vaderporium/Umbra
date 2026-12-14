@@ -1,6 +1,7 @@
-"""GPU status only, for when no voice server is running.
+"""GPU + system status only, for when no voice server is running.
 
     GET /gpu     -> GPU usage, VRAM, temperature, fan, power (from nvidia-smi)
+    GET /system  -> RAM usage, CPU usage, speed, temperature (from WMI)
     GET /health  -> {"ok": true, "ready": false}   (no voice here, so Umbra uses the browser voice)
 
 Same port as the voice servers (127.0.0.1:5055), so run one or the other.
@@ -9,7 +10,7 @@ Start it with start_gpu_status.bat.
 import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import gpu_stats
+import gpu_stats, sys_stats
 
 PORT = int(os.environ.get("FINCH_PORT", "5055"))
 ALLOWED_ORIGINS = {"https://umbra.vaderporium.com", "http://localhost", "http://127.0.0.1"}
@@ -42,7 +43,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.rstrip("/")
-        if p == "/gpu":
+        if p == "/system":
+            self._json(200, sys_stats.read())
+        elif p == "/gpu":
             self._json(200, gpu_stats.read())
         elif p in ("", "/health"):
             self._json(200, {"ok": True, "ready": False, "engine": "none"})
@@ -55,5 +58,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(gpu_stats.read(), flush=True)
-    print("GPU status on http://127.0.0.1:%d/gpu" % PORT, flush=True)
+    print(sys_stats.read(), flush=True)
+    print("GPU + system status on http://127.0.0.1:%d/gpu and /system" % PORT, flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

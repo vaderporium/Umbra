@@ -14,7 +14,7 @@ Start it with start_finch_voice.bat.
 import io, json, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import gpu_stats  # GET /gpu for Umbra's GPU panel
+import gpu_stats, sys_stats  # GET /gpu and /system for Umbra's status panels
 
 import numpy as np
 import soundfile as sf
@@ -105,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health"):
             self._json(200, {"ok": True, "voice": "finch", "ready": model is not None})
+        elif self.path.rstrip("/") == "/system":
+            self._json(200, sys_stats.read())
         elif self.path.rstrip("/") == "/gpu":
             self._json(200, gpu_stats.read())
         else:

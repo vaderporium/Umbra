@@ -665,6 +665,137 @@
         return { poll };
     })();
 
+    // --- CPU & RAM status panel (from the voice server's GET /system, i.e. WMI on the PC) ---
+    const sys = (() => {
+        const panel = document.getElementById("sys-panel");
+        const toggle = document.getElementById("sys-toggle-btn");
+        const canvas = document.getElementById("sys-graph");
+        if (!panel || !canvas) return {};
+        const el = (id) => document.getElementById(id);
+        const POLL_MS = 2000, POINTS = 90;            // 90 x 2 s = 3 minutes
+        const hist = [];
+        let timer = 0, failures = 0;
+
+        let shown = true;
+        try { shown = localStorage.getItem("umbra_sys_panel") !== "off"; } catch (_) {}
+        panel.classList.toggle("hidden", !shown);
+
+        toggle && toggle.addEventListener("click", () => {
+            shown = !shown;
+            panel.classList.toggle("hidden", !shown);
+            try { localStorage.setItem("umbra_sys_panel", shown ? "on" : "off"); } catch (_) {}
+            if (shown) { draw(); poll(); }
+        });
+
+        function setVal(id, text, level) {
+            const n = el(id);
+            n.textContent = text;
+            n.classList.toggle("warn", level === 1);
+            n.classList.toggle("hot", level === 2);
+        }
+
+        function setState(text, cls) {
+            const s = el("sys-state");
+            s.textContent = text;
+            s.className = "gpu-state" + (cls ? " " + cls : "");
+        }
+
+        function show(d) {
+            setVal("sys-cpu", d.cpu_util == null ? "--" : `${Math.round(d.cpu_util)}%`,
+                   d.cpu_util >= 95 ? 2 : d.cpu_util >= 85 ? 1 : 0);
+            setVal("sys-speed", d.cpu_speed_mhz == null ? "--" :
+                   d.cpu_speed_mhz >= 1000 ? `${(d.cpu_speed_mhz / 1000).toFixed(2)} GHz` : `${Math.round(d.cpu_speed_mhz)} MHz`);
+            setVal("sys-temp", d.cpu_temp == null ? "--" : `${Math.round(d.cpu_temp)}°C`,
+                   d.cpu_temp >= 90 ? 2 : d.cpu_temp >= 80 ? 1 : 0);
+            if (d.ram_used_gb != null && d.ram_total_gb) {
+                const pct = d.ram_used_gb / d.ram_total_gb * 100;
+                setVal("sys-ram", `${d.ram_used_gb.toFixed(1)}/${d.ram_total_gb.toFixed(0)} GB`,
+                       pct > 95 ? 2 : pct > 85 ? 1 : 0);
+            } else setVal("sys-ram", "--");
+        }
+
+        function resize() {
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(1, canvas.clientWidth * dpr);
+            canvas.height = Math.max(1, canvas.clientHeight * dpr);
+        }
+        window.addEventListener("resize", () => { resize(); draw(); });
+
+        function cssVar(name, fallback) {
+            return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+        }
+
+        function draw() {
+            if (!shown) return;
+            if (canvas.width !== Math.round(canvas.clientWidth * (window.devicePixelRatio || 1))) resize();
+            const ctx = canvas.getContext("2d");
+            const w = canvas.width, h = canvas.height, dpr = window.devicePixelRatio || 1;
+            ctx.clearRect(0, 0, w, h);
+            ctx.strokeStyle = cssVar("--border-color", "#2f3545");
+            ctx.lineWidth = 1;
+            for (const f of [0.25, 0.5, 0.75]) {
+                ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke();
+            }
+            const line = (pick, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.6 * dpr;
+                ctx.beginPath();
+                let started = false;
+                hist.forEach((p, i) => {
+                    const v = pick(p);
+                    if (v == null || isNaN(v)) { started = false; return; }
+                    const x = w - (hist.length - 1 - i) * (w / (POINTS - 1));
+                    const y = h - Math.max(0, Math.min(100, v)) / 100 * (h - 2 * dpr) - dpr;
+                    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            };
+            line(p => p.temp == null ? null : (p.temp - 30) / 60 * 100, cssVar("--sys-temp", "#f87171"));
+            line(p => p.ram, cssVar("--sys-ram", "#34d399"));
+            line(p => p.cpu, cssVar("--sys-cpu", "#c9a35c"));
+        }
+
+        async function poll() {
+            clearTimeout(timer);
+            const visible = shown && !document.hidden && !appInterface.classList.contains("hidden");
+            if (visible && VOICE_HOST) {
+                try {
+                    const ctl = new AbortController();
+                    const t = setTimeout(() => ctl.abort(), 4000);
+                    const r = await fetch(`${VOICE_HOST}/system`, { signal: ctl.signal, cache: "no-store" });
+                    clearTimeout(t);
+                    const d = await r.json();
+                    if (!d.ok) throw new Error(d.error || "no data");
+                    show(d);
+                    hist.push({
+                        cpu: d.cpu_util,
+                        ram: d.ram_total_gb ? d.ram_used_gb / d.ram_total_gb * 100 : null,
+                        temp: d.cpu_temp
+                    });
+                    if (hist.length > POINTS) hist.shift();
+                    failures = 0;
+                    setState("live", "live");
+                } catch (e) {
+                    failures++;
+                    if (failures >= 2) {
+                        setState("offline - start a voice or GPU server on the PC", "off");
+                        hist.push({ cpu: null, ram: null, temp: null });
+                        if (hist.length > POINTS) hist.shift();
+                    }
+                }
+                draw();
+            } else if (!VOICE_HOST) {
+                setState("no server set (VOICE_HOST)", "off");
+            }
+            timer = setTimeout(poll, failures >= 3 ? POLL_MS * 3 : POLL_MS);
+        }
+
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+        resize();
+        poll();
+        return { poll };
+    })();
+
     // --- UI Helpers ---
     function setStatus(label, modeClass) {
         statusText.textContent = label;
