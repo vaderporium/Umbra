@@ -1,14 +1,23 @@
-# UMBRA — Always-Listening Ollama Voice UI (`umbra.vaderporium.com`)
+# UMBRA - Ollama Chat + Remote Host Console (`umbra.vaderporium.com`)
 
-A client-side, always-listening voice interface built for **Vaderporium** (`#12141a` / `#c9a35c`) that connects directly to a local or hosted **Ollama** instance with **GitHub OAuth** authentication and browser-native **SpeechRecognition + TTS**.
+A client-side web app built for **Vaderporium** (`#12141a` / `#c9a35c`) that connects to a
+local or hosted **Ollama** instance for chat, shows the host PC's **GPU/CPU** status live,
+and provides an authenticated **remote console** for running shell commands on the main host -
+all behind **GitHub OAuth**.
 
 ## Project Files
-- `index.html` — Main UI with GitHub OAuth login modal, always-listening mic trigger, model selector, and conversation log.
-- `styles.css` — Responsive dark theme styled with Vaderporium colors (`#12141a` & `#c9a35c`).
-- `app.js` — Handles GitHub OAuth redirect, streaming Ollama `/api/chat` requests, continuous Web Speech API capture, and `window.speechSynthesis` TTS playback (with automatic mic pause during speech output to prevent echo loops).
-- `app.config.js` — Public configuration: GitHub client ID (not secret), Ollama endpoint, default model.
-- `callback/index.html` — Receives the GitHub sign-in redirect and returns to the app.
-- `app.config.example.js` — Safe template file for committing to your public GitHub repository.
+- `index.html` - Main UI: GitHub login modal, Ollama chat, GPU/CPU panels, and the remote console terminal.
+- `styles.css` - Responsive dark theme styled with Vaderporium colors (`#12141a` & `#c9a35c`).
+- `app.js` - GitHub device-flow OAuth, streaming Ollama `/api/chat`, GPU/CPU polling, and the console `/exec` client.
+- `app.config.js` - Public configuration: GitHub client ID (not secret), Ollama endpoint, console host.
+- `app.config.example.js` - Safe template file for committing to a public repository.
+- `callback/index.html` - OAuth callback landing page (redirects to `/`).
+- `voice_server/gpu_server.py` - Host server: `GET /gpu`, `GET /system`, `POST /exec` (imports `console_server`).
+- `voice_server/console_server.py` - Authenticated remote-console module (`/exec`).
+- `voice_server/start_console.bat` - Starts the host server and exposes it via `tailscale serve` on `:8443`.
+
+> The old always-listening voice/TTS interface was removed. The Finch/Pocket voice servers
+> (`finch_server.py`, `pocket_server.py`) remain for reference but are no longer used by the site.
 
 ## Deployment & Setup Checklist
 
@@ -16,45 +25,44 @@ A client-side, always-listening voice interface built for **Vaderporium** (`#121
 In [GitHub Developer Settings](https://github.com/settings/developers):
 - **Homepage URL:** `https://umbra.vaderporium.com`
 - **Authorization callback URL:** `https://umbra.vaderporium.com/callback`
+- **Enable Device Flow** (the console sign-in uses the device flow, which needs only the
+  public client ID - no client secret, so it is safe to ship in a public repo).
 
 ### 2. Configure Ollama CORS on Your Host Machine
-The page calls Ollama on **your own PC** at `http://localhost:11434` (GitHub Pages only serves static files and cannot run Ollama). Browsers allow an HTTPS page to call `http://localhost`, but Ollama must allow the site's origin.
+The page calls Ollama on **your own PC**. Browsers allow an HTTPS page to call it, but Ollama
+must allow the site's origin.
 
 Windows (Command Prompt), once:
 ```
 setx OLLAMA_ORIGINS "https://umbra.vaderporium.com"
 ```
-Then quit Ollama from the system tray and start it again. If the browser asks to allow access to devices on your local network, click Allow.
+Then quit Ollama from the system tray and start it again.
 
-macOS/Linux:
-```bash
-OLLAMA_ORIGINS="https://umbra.vaderporium.com" ollama serve
+**Never put a GitHub client secret in any file of this repo.** The site is public.
+
+### 3. Start the host server (GPU/CPU stats + console)
+On the main host PC:
 ```
+voice_server\start_console.bat
+```
+This runs `gpu_server.py` on `127.0.0.1:5055` and exposes it through
+`tailscale serve --bg --https=8443 http://127.0.0.1:5055`, so the site reaches it at
+`https://devan-server.tail56690d.ts.net:8443` (`CONSOLE_HOST` in `app.config.js`).
 
-**Never put a GitHub client secret in any file of this repo.** The site is public; anything in it can be read by anyone.
+### 4. Remote console
+The console terminal in the site sends commands to `POST /exec` on the host server.
 
-### 3. Deploy to Your Subdomain
-1. Push `index.html`, `styles.css`, `app.js`, `app.config.example.js`, `.gitignore`, and `README.md` to your public GitHub repository.
-2. `app.config.js` and `callback/` must be pushed too.
+- The browser signs in with the **GitHub device flow** and holds a real OAuth access token.
+- `/exec` verifies that token against the GitHub API and only runs the command if the login
+  is in the allowlist.
+- Allowlist via environment variable (comma-separated GitHub logins), default `vaderporium`:
+  ```
+  setx UMBRA_CONSOLE_USERS "vaderporium"
+  ```
+- Choose `cmd` or `powershell` in the console; set an optional working directory.
+- The console runs with the privileges of the user who started the server. Keep the
+  allowlist tight and only expose it through the Tailscale host.
 
-## Finch voice (optional)
-Umbra speaks in Finch Cawdore's voice from DoTell when the voice server is running on the PC;
-otherwise it falls back to the browser's voice.
-
-- `voice_server/finch_server.py`: Chatterbox (DoTell's `dotell_voice\venv`) cloning
-  `DoTell-Godot\data\voice\refs_v2\finch.wav`, Finch's DoTell settings (exaggeration 0.75).
-- Start: double-click `voice_server\start_finch_voice.bat` and leave the window open. It also
-  runs `tailscale serve --bg --https=8443 http://127.0.0.1:5055`, so the site reaches it at
-  `https://devan-server.tail56690d.ts.net:8443` (`VOICE_HOST` in `app.config.js`).
-- About 5-10 s before the first sentence on the RTX 2060; later sentences are voiced while the
-  previous one plays. Close the window to free the GPU.
-
-## GPU status panel
-The site shows the PC's GPU live (load, VRAM, temperature, power, fan) with a 3-minute graph.
-The GPU toggle button in the header hides or shows it (remembered per browser).
-
-- Data comes from `nvidia-smi` on the PC through `GET /gpu` on the voice server
-  (`voice_server/gpu_stats.py`), at the same address as the voice (`VOICE_HOST`).
-- Either voice launcher (`start_finch_voice.bat` or `start_pocket_voice.bat`) includes it.
-  For GPU status without a voice, run `voice_server\start_gpu_status.bat` instead
-  (same port, so run only one of the three).
+## Deploy to the subdomain
+Push `index.html`, `styles.css`, `app.js`, `app.config.js`, `app.config.example.js`,
+`callback/`, `.gitignore`, and `README.md` to the public GitHub repository serving the subdomain.

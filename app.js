@@ -5,7 +5,7 @@
         REDIRECT_URI: "https://umbra.vaderporium.com/callback",
         OLLAMA_HOST: "https://devan-server.tail56690d.ts.net",
         DEFAULT_MODEL: "gemma4:e2b",
-        VOICE_HOST: "https://devan-server.tail56690d.ts.net:8443"  // Finch voice server (voice_server/); empty = browser voice only
+        CONSOLE_HOST: "https://devan-server.tail56690d.ts.net:8443"
     };
 
     // DOM Elements
@@ -13,81 +13,47 @@
     const appInterface = document.getElementById("app-interface");
     const githubLoginBtn = document.getElementById("github-login-btn");
     const logoutBtn = document.getElementById("logout-btn");
-    const micToggleBtn = document.getElementById("mic-toggle-btn");
-    const stopTtsBtn = document.getElementById("stop-tts-btn");
-    const statusText = document.getElementById("status-text");
-    const interimTranscriptEl = document.getElementById("interim-transcript");
     const chatLog = document.getElementById("chat-log");
     const manualForm = document.getElementById("manual-form");
     const manualInput = document.getElementById("manual-input");
     const ollamaHostInput = document.getElementById("ollama-host-input");
     const saveHostBtn = document.getElementById("save-host-btn");
     const modelSelect = document.getElementById("model-select");
+    const termLog = document.getElementById("term-log");
+    const termForm = document.getElementById("term-form");
+    const termInput = document.getElementById("term-input");
+    const termShell = document.getElementById("term-shell");
+    const termCwd = document.getElementById("term-cwd");
+    const termState = document.getElementById("term-state");
 
     // State
-    let isAlwaysListening = false;
-    let isSpeaking = false;
     let isProcessing = false;
-    let recognition = null;
     let conversationHistory = [];
     let savedHost = localStorage.getItem("umbra_ollama_host");
-    // Drop the old, unreachable default (GitHub Pages can't serve Ollama)
     if (savedHost && savedHost.includes("umbra.vaderporium.com")) {
         localStorage.removeItem("umbra_ollama_host");
         savedHost = null;
     }
     let ollamaHost = (savedHost || CONFIG.OLLAMA_HOST).replace(/\/api\/.*$/, "").replace(/\/+$/, "");
+    const CONSOLE_HOST = (CONFIG.CONSOLE_HOST || "").replace(/\/+$/, "");
+    let ghToken = null;
 
-    // --- 1. GitHub OAuth Flow ---
-    function initAuth() {
-        const urlParams = new URLSearchParams(window.location.search);
-        const code = urlParams.get("code");
-        const returnedState = urlParams.get("state");
-        const savedState = sessionStorage.getItem("github_oauth_state");
-
-        if (code) {
-            if (savedState && returnedState !== savedState) {
-                alert("OAuth state mismatch. Please try signing in again.");
-                window.history.replaceState({}, document.title, "/");
-                showLogin();
-                return;
-            }
-            // Store session token marker locally
-            localStorage.setItem("umbra_gh_session", JSON.stringify({
-                authenticated: true,
-                code: code,
-                timestamp: Date.now()
-            }));
-            window.history.replaceState({}, document.title, "/");
-            showApp();
-            return;
-        }
-
-        const existingSession = localStorage.getItem("umbra_gh_session");
-        if (existingSession) {
-            showApp();
-        } else {
-            showLogin();
-        }
+    // --- 1. GitHub Device-Flow OAuth (real access token; client ID only) ---
+    function saveSession(token) {
+        localStorage.setItem("umbra_gh_session", JSON.stringify({
+            authenticated: true, token: token, timestamp: Date.now()
+        }));
     }
 
-    function startGitHubOAuth() {
-        const state = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2);
-        sessionStorage.setItem("github_oauth_state", state);
-        const authUrl = new URL("https://github.com/login/oauth/authorize");
-        authUrl.searchParams.set("client_id", CONFIG.GITHUB_CLIENT_ID);
-        authUrl.searchParams.set("redirect_uri", CONFIG.REDIRECT_URI);
-        authUrl.searchParams.set("scope", "read:user");
-        authUrl.searchParams.set("state", state);
-        window.location.href = authUrl.toString();
+    function loadSession() {
+        try {
+            const s = JSON.parse(localStorage.getItem("umbra_gh_session") || "null");
+            if (s && s.token) return s.token;
+        } catch (_) {}
+        return null;
     }
 
-    function logout() {
-        stopListening();
-        window.speechSynthesis.cancel();
-        localStorage.removeItem("umbra_gh_session");
-        showLogin();
-    }
+    function clearSession() { localStorage.removeItem("umbra_gh_session"); }
 
     function showLogin() {
         loginModal.classList.remove("hidden");
@@ -99,7 +65,82 @@
         appInterface.classList.remove("hidden");
         ollamaHostInput.value = ollamaHost;
         fetchOllamaModels();
-        initSpeechRecognition();
+        termPrint("Type a command and press Enter. GitHub identity verified via device flow.", "dim");
+    }
+
+    function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    async function startDeviceFlow() {
+        githubLoginBtn.disabled = true;
+        const msgEl = document.getElementById("device-flow-msg");
+        msgEl.textContent = "Contacting GitHub...";
+        msgEl.classList.remove("hidden");
+        try {
+            const res = await fetch("https://github.com/login/device/code", {
+                method: "POST",
+                headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ client_id: CONFIG.GITHUB_CLIENT_ID, scope: "read:user" })
+            });
+            if (!res.ok) throw new Error("device code request failed (" + res.status + ")");
+            const d = await res.json();
+            if (!d.device_code) throw new Error(d.error_description || d.error || "no device code");
+            msgEl.innerHTML = "Go to <strong>github.com/login/device</strong> and enter code <strong class=\"df-code\">" +
+                d.user_code + "</strong> — this window will continue automatically.";
+            window.open(d.verification_uri || "https://github.com/login/device", "_blank");
+            const interval = Math.max(3, d.interval || 5) * 1000;
+            const deadline = Date.now() + (d.expires_in || 900) * 1000;
+            while (Date.now() < deadline) {
+                await sleep(interval);
+                const pr = await fetch("https://github.com/login/oauth/access_token", {
+                    method: "POST",
+                    headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+                    body: new URLSearchParams({
+                        client_id: CONFIG.GITHUB_CLIENT_ID,
+                        device_code: d.device_code,
+                        grant_type: "urn:ietf:params:oauth:grant-type:device_code"
+                    })
+                });
+                const p = await pr.json();
+                if (p.access_token) {
+                    ghToken = p.access_token;
+                    saveSession(ghToken);
+                    msgEl.classList.add("hidden");
+                    showApp();
+                    return;
+                }
+                if (p.error === "slow_down") { await sleep(5000); continue; }
+                if (p.error === "authorization_pending") continue;
+                throw new Error(p.error_description || p.error || "authorization failed");
+            }
+            throw new Error("sign-in timed out");
+        } catch (e) {
+            msgEl.textContent = "Sign-in failed: " + e.message;
+        } finally {
+            githubLoginBtn.disabled = false;
+        }
+    }
+
+    async function initAuth() {
+        const token = loadSession();
+        if (!token) { showLogin(); return; }
+        // Validate the stored token once against the GitHub API.
+        try {
+            const r = await fetch("https://api.github.com/user", {
+                headers: { "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json" }
+            });
+            if (!r.ok) throw new Error("expired");
+            ghToken = token;
+            showApp();
+        } catch (_) {
+            clearSession();
+            showLogin();
+        }
+    }
+
+    function logout() {
+        clearSession();
+        ghToken = null;
+        showLogin();
     }
 
     // --- 2. Ollama Integration ---
@@ -130,7 +171,6 @@
         appendMessage("user", userText);
         conversationHistory.push({ role: "user", content: userText });
 
-        setStatus("Thinking...", "");
         const assistantMsgEl = appendMessage("assistant", "...");
         let fullReply = "";
 
@@ -164,375 +204,78 @@
                             assistantMsgEl.textContent = fullReply;
                             chatLog.scrollTop = chatLog.scrollHeight;
                         }
-                    } catch (_) {
-                        // Ignore partial JSON chunks
-                    }
+                    } catch (_) { /* ignore partial JSON chunks */ }
                 }
             }
 
             conversationHistory.push({ role: "assistant", content: fullReply });
-            speakText(fullReply);
-
         } catch (err) {
             assistantMsgEl.textContent = `Error: ${err.message}`;
-            setStatus(isAlwaysListening ? "Listening..." : "Idle", isAlwaysListening ? "listening" : "");
         } finally {
             isProcessing = false;
         }
     }
 
-    // --- 3. Always-Listening Web Speech API ---
-    function initSpeechRecognition() {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognition) {
-            appendSystemMessage("SpeechRecognition API is not supported in this browser. Use Chrome, Edge, or Safari.");
-            micToggleBtn.disabled = true;
-            return;
-        }
-
-        recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = "en-US";
-
-        recognition.onstart = () => {
-            if (!isSpeaking && !isProcessing) {
-                setStatus("Listening (Always-On)...", "listening");
-            }
-        };
-
-        recognition.onresult = (event) => {
-            if (isSpeaking) return; // Prevent self-triggering during TTS playback
-
-            let interim = "";
-            let finalTranscript = "";
-
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-                const transcript = event.results[i][0].transcript;
-                if (event.results[i].isFinal) {
-                    finalTranscript += transcript;
-                } else {
-                    interim += transcript;
-                }
-            }
-
-            interimTranscriptEl.textContent = interim;
-
-            if (finalTranscript.trim()) {
-                interimTranscriptEl.textContent = "";
-                sendToOllama(finalTranscript.trim());
-            }
-        };
-
-        recognition.onerror = (event) => {
-            if (event.error === "not-allowed") {
-                isAlwaysListening = false;
-                setStatus("Microphone Permission Denied", "");
-                appendSystemMessage("Please allow microphone permissions in your browser settings.");
-            }
-        };
-
-        // Auto-restart loop for continuous always-listening behavior
-        recognition.onend = () => {
-            if (isAlwaysListening && !isSpeaking) {
-                try {
-                    recognition.start();
-                } catch (_) {}
-            } else if (!isAlwaysListening) {
-                setStatus("Tap Mic to Start Always-Listening", "");
-            }
-        };
+    // --- 3. Remote console (authenticated /exec on the host server) ---
+    function termPrint(text, cls) {
+        if (!termLog) return;
+        const div = document.createElement("div");
+        div.className = "term-line" + (cls ? " " + cls : "");
+        div.textContent = text;
+        termLog.appendChild(div);
+        termLog.scrollTop = termLog.scrollHeight;
     }
 
-    function startListening() {
-        if (!recognition) return;
-        isAlwaysListening = true;
+    function termSetState(text, cls) {
+        if (!termState) return;
+        termState.textContent = text;
+        termState.className = "term-state" + (cls ? " " + cls : "");
+    }
+
+    async function runCommand(cmd) {
+        if (!ghToken) { termPrint("Not signed in.", "err"); return; }
+        if (!CONSOLE_HOST) { termPrint("No console host configured.", "err"); return; }
+        termPrint((termCwd.value ? termCwd.value : "~") + "> " + cmd, "cmd");
+        termSetState("running...", "busy");
         try {
-            recognition.start();
-            setStatus("Listening (Always-On)...", "listening");
-        } catch (_) {}
-    }
-
-    function stopListening() {
-        isAlwaysListening = false;
-        if (recognition) {
-            try {
-                recognition.stop();
-            } catch (_) {}
-        }
-        interimTranscriptEl.textContent = "";
-        setStatus("Tap Mic to Start Always-Listening", "");
-    }
-
-    // --- 4. Text-to-Speech (TTS) ---
-    // iOS Safari only plays speech after a speak() call made inside a tap,
-    // so the first tap on the mic or Send "unlocks" it with a silent utterance.
-    let ttsUnlocked = false;
-    function unlockTTS() {
-        if (ttsUnlocked || !("speechSynthesis" in window)) return;
-        const u = new SpeechSynthesisUtterance(" ");
-        u.volume = 0;
-        window.speechSynthesis.speak(u);
-        ttsUnlocked = true;
-    }
-
-    function pickVoice() {
-        const voices = window.speechSynthesis.getVoices();
-        return voices.find(v => /en[-_]US/i.test(v.lang) && v.localService) ||
-               voices.find(v => /^en/i.test(v.lang)) || null;
-    }
-
-    // Split long replies: Chrome stops long utterances after ~15 seconds.
-    function chunkText(text) {
-        const parts = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) || [text];
-        const chunks = [];
-        let cur = "";
-        for (const p of parts) {
-            if ((cur + p).length > 220 && cur) { chunks.push(cur.trim()); cur = ""; }
-            cur += p;
-        }
-        if (cur.trim()) chunks.push(cur.trim());
-        return chunks;
-    }
-
-    function finishSpeaking() {
-        isSpeaking = false;
-        wave.stop();
-        if (isAlwaysListening) {
-            setStatus("Listening (Always-On)...", "listening");
-            try { recognition.start(); } catch (_) {}
-        } else {
-            setStatus("Tap Mic to Start Always-Listening", "");
-        }
-    }
-
-    // --- Finch voice (Chatterbox server on the PC), browser voice as fallback ---
-    const VOICE_HOST = (CONFIG.VOICE_HOST || "").replace(/\/+$/, "");
-    let audioCtx = null, analyser = null, currentSource = null;
-    let finchOk = null, finchCheckedAt = 0, speakToken = 0;
-
-    function unlockAudio() {
-        try {
-            if (!audioCtx) {
-                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                analyser = audioCtx.createAnalyser();
-                analyser.fftSize = 128;
-                analyser.connect(audioCtx.destination);
-            }
-            if (audioCtx.state === "suspended") audioCtx.resume();
-            const b = audioCtx.createBuffer(1, 1, 22050);   // silent tick unlocks iOS audio
-            const s = audioCtx.createBufferSource();
-            s.buffer = b; s.connect(audioCtx.destination); s.start(0);
-        } catch (_) {}
-    }
-
-    async function checkFinch() {
-        if (!VOICE_HOST) return false;
-        if (finchOk !== null && Date.now() - finchCheckedAt < 60000) return finchOk;
-        finchCheckedAt = Date.now();
-        try {
-            const ctl = new AbortController();
-            const t = setTimeout(() => ctl.abort(), 3000);
-            const r = await fetch(`${VOICE_HOST}/health`, { signal: ctl.signal });
-            clearTimeout(t);
-            const j = await r.json();
-            finchOk = !!(j.ok && j.ready);
-        } catch (_) {
-            finchOk = false;
-        }
-        return finchOk;
-    }
-
-    async function fetchFinch(text) {
-        const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), 45000);
-        try {
-            const r = await fetch(`${VOICE_HOST}/tts`, {
+            const res = await fetch(`${CONSOLE_HOST}/exec`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ text }),
-                signal: ctl.signal
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + ghToken
+                },
+                body: JSON.stringify({
+                    cmd: cmd,
+                    cwd: termCwd.value.trim() || undefined,
+                    shell: termShell.value
+                })
             });
-            if (!r.ok) throw new Error(`voice server ${r.status}`);
-            const data = await r.arrayBuffer();
-            return await new Promise((res, rej) => audioCtx.decodeAudioData(data, res, rej));
-        } finally {
-            clearTimeout(t);
-        }
-    }
-
-    function playBuffer(buf) {
-        return new Promise((resolve) => {
-            const src = audioCtx.createBufferSource();
-            src.buffer = buf;
-            src.connect(analyser);
-            src.onended = () => { if (currentSource === src) currentSource = null; resolve(); };
-            currentSource = src;
-            src.start(0);
-        });
-    }
-
-    function stopAllSpeech() {
-        speakToken++;
-        window.speechSynthesis.cancel();
-        if (currentSource) { try { currentSource.stop(); } catch (_) {} currentSource = null; }
-    }
-
-    // Browser voice for the chunks Finch couldn't do.
-    function speakBrowser(chunks, token) {
-        if (!("speechSynthesis" in window)) { finishSpeaking(); return; }
-        const voice = pickVoice();
-        let i = 0;
-        const next = () => {
-            if (token !== speakToken || !isSpeaking) return;
-            if (i >= chunks.length) { finishSpeaking(); return; }
-            const u = new SpeechSynthesisUtterance(chunks[i++]);
-            if (voice) u.voice = voice;
-            u.rate = 1.02; u.pitch = 1.0; u.volume = 1.0;
-            u.onboundary = () => wave.kick();
-            u.onend = next;
-            u.onerror = (e) => {
-                if (e.error !== "interrupted" && e.error !== "canceled") {
-                    appendSystemMessage(`Speech error: ${e.error}`);
-                }
-                finishSpeaking();
-            };
-            window.speechSynthesis.speak(u);
-        };
-        next();
-    }
-
-    async function speakFinch(chunks, token) {
-        // Voice the next sentence while the current one plays.
-        const pending = chunks.map(() => null);
-        const want = (i) => {
-            if (i < chunks.length && !pending[i]) pending[i] = fetchFinch(chunks[i]);
-            return pending[i];
-        };
-        setStatus("Finch is finding the words...", "speaking");
-        for (let i = 0; i < chunks.length; i++) {
-            let buf;
-            try {
-                buf = await want(i);
-            } catch (e) {
-                if (token !== speakToken) return;
-                finchOk = false; finchCheckedAt = Date.now();
-                appendSystemMessage("Finch voice unavailable, using the browser voice.");
-                wave.useAnalyser(null);
-                speakBrowser(chunks.slice(i), token);
+            const d = await res.json().catch(() => ({}));
+            if (res.status === 401) {
+                termPrint("Session expired - sign in again.", "err");
+                termSetState("unauthorized", "off");
+                clearSession(); ghToken = null; showLogin();
                 return;
             }
-            if (token !== speakToken) return;
-            want(i + 1);
-            setStatus("Speaking...", "speaking");
-            await playBuffer(buf);
-            if (token !== speakToken) return;
-        }
-        finishSpeaking();
-    }
-
-    async function speakText(text) {
-        if (!text.trim()) return;
-        stopAllSpeech();
-        const token = speakToken;
-        isSpeaking = true;
-        setStatus("Speaking...", "speaking");
-
-        // Release the mic first: on iPhone, speech played while the mic is open
-        // is routed to the quiet earpiece or muted entirely.
-        if (recognition && isAlwaysListening) {
-            try { recognition.abort(); } catch (_) {}
-        }
-
-        const chunks = chunkText(text);
-        const useFinch = audioCtx && await checkFinch();
-        if (token !== speakToken) return;
-        if (useFinch) {
-            if (audioCtx.state === "suspended") { try { await audioCtx.resume(); } catch (_) {} }
-            wave.useAnalyser(analyser);
-            wave.start();
-            speakFinch(chunks, token);
-        } else {
-            wave.useAnalyser(null);
-            wave.start();
-            setTimeout(() => speakBrowser(chunks, token), 350);   // let the mic close first
+            if (res.status === 403) {
+                termPrint("Forbidden: " + (d.error || "not allowed"), "err");
+                termSetState("forbidden", "off");
+                return;
+            }
+            if (d.stdout) termPrint(d.stdout.replace(/\s+$/, ""), "out");
+            if (d.stderr) termPrint(d.stderr.replace(/\s+$/, ""), "err");
+            if (d.cwd) termCwd.value = d.cwd;
+            termSetState(d.code === 0 ? "ok" : "exit " + d.code, d.code === 0 ? "live" : "warn");
+        } catch (e) {
+            termPrint("console unreachable: " + e.message, "err");
+            termSetState("offline", "off");
         }
     }
 
-    // --- Speaking wave visualizer ---
-    // Browsers don't expose the speech audio itself, so the wave is driven by
-    // word timing from the speech engine plus a gentle idle motion.
-    const wave = (() => {
-        const canvas = document.getElementById("tts-wave");
-        const ctx = canvas ? canvas.getContext("2d") : null;
-        let running = false, energy = 0, t = 0, raf = 0;
-        let an = null, freq = null;
-        const BARS = 32;
-        const levels = new Array(BARS).fill(0);
+    const termHistory = [];
+    let termHistIdx = -1;
 
-        function resize() {
-            if (!canvas) return;
-            const dpr = window.devicePixelRatio || 1;
-            canvas.width = canvas.clientWidth * dpr;
-            canvas.height = canvas.clientHeight * dpr;
-        }
-        window.addEventListener("resize", resize);
-
-        function frame() {
-            if (!ctx) return;
-            const w = canvas.width, h = canvas.height;
-            ctx.clearRect(0, 0, w, h);
-            t += 0.08;
-            energy *= 0.93;
-            if (an) an.getByteFrequencyData(freq);
-            const gap = w / BARS;
-            const barW = gap * 0.55;
-            const color = getComputedStyle(document.documentElement)
-                .getPropertyValue("--status-speaking").trim() || "#60a5fa";
-            ctx.fillStyle = color;
-            for (let b = 0; b < BARS; b++) {
-                const center = 1 - Math.abs(b - BARS / 2) / (BARS / 2);
-                const wobble = (Math.sin(t * 1.7 + b * 0.55) + Math.sin(t * 2.9 + b * 1.3)) * 0.25 + 0.5;
-                let target;
-                if (!running) {
-                    target = 0;
-                } else if (an) {
-                    // real audio: mirror the spectrum outward from the centre
-                    const k = Math.min(freq.length - 1, Math.floor(Math.abs(b - BARS / 2) * 1.4) + 1);
-                    target = Math.max(0.05, Math.pow(freq[k] / 255, 1.3)) * (0.45 + 0.55 * center);
-                } else {
-                    target = (0.12 + energy * wobble) * (0.35 + 0.65 * center);
-                }
-                levels[b] += (target - levels[b]) * 0.25;
-                const bh = Math.max(2, levels[b] * h);
-                const x = b * gap + (gap - barW) / 2;
-                ctx.globalAlpha = 0.85;
-                ctx.fillRect(x, (h - bh) / 2, barW, bh);
-            }
-            if (running || levels.some(l => l > 0.01)) {
-                raf = requestAnimationFrame(frame);
-            } else {
-                canvas.classList.remove("active");
-                raf = 0;
-            }
-        }
-
-        return {
-            start() {
-                if (!canvas) return;
-                running = true;
-                energy = 0.6;
-                canvas.classList.add("active");
-                resize();
-                if (!raf) raf = requestAnimationFrame(frame);
-            },
-            kick() { energy = Math.min(1, energy + 0.55); },
-            useAnalyser(node) { an = node; freq = node ? new Uint8Array(node.frequencyBinCount) : null; },
-            stop() { running = false; }
-        };
-    })();
-
-    // --- GPU status panel (from the voice server's GET /gpu, i.e. nvidia-smi on the PC) ---
+    // --- GPU status panel (from the host server's GET /gpu, i.e. nvidia-smi on the PC) ---
     const gpu = (() => {
         const panel = document.getElementById("gpu-panel");
         const toggle = document.getElementById("gpu-toggle-btn");
@@ -598,7 +341,6 @@
             const ctx = canvas.getContext("2d");
             const w = canvas.width, h = canvas.height, dpr = window.devicePixelRatio || 1;
             ctx.clearRect(0, 0, w, h);
-            // grid at 25/50/75 %
             ctx.strokeStyle = cssVar("--border-color", "#2f3545");
             ctx.lineWidth = 1;
             for (const f of [0.25, 0.5, 0.75]) {
@@ -626,11 +368,11 @@
         async function poll() {
             clearTimeout(timer);
             const visible = shown && !document.hidden && !appInterface.classList.contains("hidden");
-            if (visible && VOICE_HOST) {
+            if (visible && CONSOLE_HOST) {
                 try {
                     const ctl = new AbortController();
                     const t = setTimeout(() => ctl.abort(), 4000);
-                    const r = await fetch(`${VOICE_HOST}/gpu`, { signal: ctl.signal, cache: "no-store" });
+                    const r = await fetch(`${CONSOLE_HOST}/gpu`, { signal: ctl.signal, cache: "no-store" });
                     clearTimeout(t);
                     const d = await r.json();
                     if (!d.ok || !d.gpus || !d.gpus.length) throw new Error(d.error || "no data");
@@ -647,14 +389,14 @@
                 } catch (e) {
                     failures++;
                     if (failures >= 2) {
-                        setState("offline - start a voice or GPU server on the PC", "off");
+                        setState("offline - start the host server on the PC", "off");
                         hist.push({ util: null, mem: null, temp: null });
                         if (hist.length > POINTS) hist.shift();
                     }
                 }
                 draw();
-            } else if (!VOICE_HOST) {
-                setState("no server set (VOICE_HOST)", "off");
+            } else if (!CONSOLE_HOST) {
+                setState("no server set (CONSOLE_HOST)", "off");
             }
             timer = setTimeout(poll, failures >= 3 ? POLL_MS * 3 : POLL_MS);
         }
@@ -665,7 +407,7 @@
         return { poll };
     })();
 
-    // --- CPU & RAM status panel (from the voice server's GET /system, i.e. WMI on the PC) ---
+    // --- CPU & RAM status panel (from the host server's GET /system, i.e. WMI on the PC) ---
     const sys = (() => {
         const panel = document.getElementById("sys-panel");
         const toggle = document.getElementById("sys-toggle-btn");
@@ -758,11 +500,11 @@
         async function poll() {
             clearTimeout(timer);
             const visible = shown && !document.hidden && !appInterface.classList.contains("hidden");
-            if (visible && VOICE_HOST) {
+            if (visible && CONSOLE_HOST) {
                 try {
                     const ctl = new AbortController();
                     const t = setTimeout(() => ctl.abort(), 4000);
-                    const r = await fetch(`${VOICE_HOST}/system`, { signal: ctl.signal, cache: "no-store" });
+                    const r = await fetch(`${CONSOLE_HOST}/system`, { signal: ctl.signal, cache: "no-store" });
                     clearTimeout(t);
                     const d = await r.json();
                     if (!d.ok) throw new Error(d.error || "no data");
@@ -778,14 +520,14 @@
                 } catch (e) {
                     failures++;
                     if (failures >= 2) {
-                        setState("offline - start a voice or GPU server on the PC", "off");
+                        setState("offline - start the host server on the PC", "off");
                         hist.push({ cpu: null, ram: null, temp: null });
                         if (hist.length > POINTS) hist.shift();
                     }
                 }
                 draw();
-            } else if (!VOICE_HOST) {
-                setState("no server set (VOICE_HOST)", "off");
+            } else if (!CONSOLE_HOST) {
+                setState("no server set (CONSOLE_HOST)", "off");
             }
             timer = setTimeout(poll, failures >= 3 ? POLL_MS * 3 : POLL_MS);
         }
@@ -797,12 +539,6 @@
     })();
 
     // --- UI Helpers ---
-    function setStatus(label, modeClass) {
-        statusText.textContent = label;
-        micToggleBtn.classList.remove("listening", "speaking");
-        if (modeClass) micToggleBtn.classList.add(modeClass);
-    }
-
     function appendMessage(role, text) {
         const div = document.createElement("div");
         div.className = `msg ${role}`;
@@ -821,30 +557,8 @@
     }
 
     // --- Event Listeners ---
-    githubLoginBtn.addEventListener("click", startGitHubOAuth);
+    githubLoginBtn.addEventListener("click", startDeviceFlow);
     logoutBtn.addEventListener("click", logout);
-
-    micToggleBtn.addEventListener("click", () => {
-        unlockTTS();
-        unlockAudio();
-        if (isAlwaysListening) {
-            stopListening();
-        } else {
-            startListening();
-        }
-    });
-
-    stopTtsBtn.addEventListener("click", () => {
-        stopAllSpeech();
-        isSpeaking = false;
-        wave.stop();
-        if (isAlwaysListening) {
-            setStatus("Listening (Always-On)...", "listening");
-            try { recognition.start(); } catch (_) {}
-        } else {
-            setStatus("Tap Mic to Start Always-Listening", "");
-        }
-    });
 
     saveHostBtn.addEventListener("click", () => {
         const newHost = ollamaHostInput.value.trim().replace(/\/api\/.*$/, "").replace(/\/+$/, "");
@@ -857,13 +571,33 @@
     });
 
     manualForm.addEventListener("submit", (e) => {
-        unlockTTS();
-        unlockAudio();
         e.preventDefault();
         const text = manualInput.value;
         manualInput.value = "";
         sendToOllama(text);
     });
+
+    if (termForm) {
+        termForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const cmd = termInput.value;
+            if (!cmd.trim()) return;
+            termInput.value = "";
+            termHistory.push(cmd);
+            termHistIdx = termHistory.length;
+            runCommand(cmd);
+        });
+        termInput.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowUp") {
+                if (termHistIdx > 0) { termHistIdx--; termInput.value = termHistory[termHistIdx] || ""; }
+                e.preventDefault();
+            } else if (e.key === "ArrowDown") {
+                if (termHistIdx < termHistory.length - 1) { termHistIdx++; termInput.value = termHistory[termHistIdx] || ""; }
+                else { termHistIdx = termHistory.length; termInput.value = ""; }
+                e.preventDefault();
+            }
+        });
+    }
 
     // Boot
     initAuth();

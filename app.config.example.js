@@ -5,5 +5,5 @@ const APP_CONFIG = {
     REDIRECT_URI: "https://umbra.vaderporium.com/callback",
     OLLAMA_HOST: "http://localhost:11434",
     DEFAULT_MODEL: "gemma4:e2b",
-    VOICE_HOST: ""  // Finch voice server (voice_server/); empty = browser voice only
+    CONSOLE_HOST: ""  // host server (voice_server/gpu_server.py): GPU/CPU stats + authenticated /exec console
 };

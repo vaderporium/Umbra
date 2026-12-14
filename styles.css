@@ -81,6 +81,19 @@ body {
     margin-bottom: 1.75rem;
 }
 
+.device-flow-msg {
+    margin-top: 1rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+
+.device-flow-msg .df-code {
+    color: var(--accent-gold);
+    font-size: 1.05rem;
+    letter-spacing: 0.08em;
+}
+
 .btn-primary {
     background-color: var(--accent-gold);
     color: #12141a;
@@ -104,6 +117,11 @@ body {
 
 .btn-primary:active {
     transform: scale(0.98);
+}
+
+.btn-primary:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .btn-secondary {
@@ -175,70 +193,6 @@ select:focus, input[type="text"]:focus {
     border-color: var(--accent-gold);
 }
 
-/* Voice Orb / Mic Controls */
-.voice-stage {
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: 14px;
-    padding: 2rem 1.5rem;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 1rem;
-}
-
-.mic-button {
-    width: 92px;
-    height: 92px;
-    border-radius: 50%;
-    background: var(--bg-panel);
-    border: 2px solid var(--accent-gold);
-    color: var(--accent-gold);
-    font-size: 2rem;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.25s ease;
-    position: relative;
-}
-
-.mic-button.listening {
-    border-color: var(--status-listening);
-    color: var(--status-listening);
-    box-shadow: 0 0 0 8px rgba(52, 211, 153, 0.15);
-    animation: pulse 1.8s infinite;
-}
-
-.mic-button.speaking {
-    border-color: var(--status-speaking);
-    color: var(--status-speaking);
-    box-shadow: 0 0 0 8px rgba(96, 165, 250, 0.15);
-}
-
-@keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45); }
-    70% { box-shadow: 0 0 0 18px rgba(52, 211, 153, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
-}
-
-.status-label {
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--accent-gold);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-}
-
-.live-transcript {
-    font-size: 0.95rem;
-    color: var(--text-muted);
-    font-style: italic;
-    min-height: 1.4em;
-    max-width: 90%;
-}
-
 /* Conversation Feed */
 .chat-log {
     flex: 1;
@@ -250,7 +204,8 @@ select:focus, input[type="text"]:focus {
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
-    max-height: 45vh;
+    max-height: 40vh;
+    min-height: 140px;
 }
 
 .msg {
@@ -284,7 +239,7 @@ select:focus, input[type="text"]:focus {
     padding: 0.25rem;
 }
 
-/* Text Fallback Input */
+/* Chat Input */
 .manual-input-bar {
     display: flex;
     gap: 0.5rem;
@@ -314,18 +269,6 @@ select:focus, input[type="text"]:focus {
 .endpoint-bar input {
     flex: 1;
     min-width: 200px;
-}
-
-/* Speaking wave */
-.tts-wave {
-    width: min(320px, 80%);
-    height: 56px;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-}
-
-.tts-wave.active {
-    opacity: 1;
 }
 
 /* GPU status panel */
@@ -450,4 +393,82 @@ select:focus, input[type="text"]:focus {
 
 @media (max-width: 480px) {
     .sys-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Remote host console */
+.term-panel {
+    background: #0c0e13;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.term-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+}
+
+.term-state { color: var(--text-muted); white-space: nowrap; }
+.term-state.live { color: var(--status-listening); }
+.term-state.busy { color: #fbbf24; }
+.term-state.warn { color: #fbbf24; }
+.term-state.off { color: var(--status-error); }
+
+.term-log {
+    font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    background: #0a0c10;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 0.6rem 0.7rem;
+    min-height: 120px;
+    max-height: 260px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.term-line { color: var(--text-primary); }
+.term-line.cmd { color: var(--accent-gold); }
+.term-line.out { color: #d4d7de; }
+.term-line.err { color: var(--status-error); }
+.term-line.dim { color: var(--text-muted); }
+
+.term-options {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.term-options input {
+    flex: 1;
+    min-width: 0;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 0.8rem;
+}
+
+.term-input-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.term-prompt {
+    color: var(--accent-gold);
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-weight: 700;
+}
+
+.term-input-bar input {
+    flex: 1;
+    padding: 0.6rem 0.75rem;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 0.85rem;
+    background: #0a0c10;
 }
