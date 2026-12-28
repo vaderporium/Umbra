@@ -88,8 +88,14 @@ body {
     line-height: 1.5;
 }
 
+.device-flow-msg a {
+    color: var(--accent-gold);
+    font-weight: 600;
+}
+
 .device-flow-msg .df-code {
     color: var(--accent-gold);
+    white-space: nowrap;
     font-size: 1.05rem;
     letter-spacing: 0.08em;
 }
