@@ -8,12 +8,13 @@ all behind **GitHub OAuth**.
 ## Project Files
 - `index.html` - Main UI: GitHub login modal, Ollama chat, GPU/CPU panels, and the remote console terminal.
 - `styles.css` - Responsive dark theme styled with Vaderporium colors (`#12141a` & `#c9a35c`).
-- `app.js` - GitHub device-flow OAuth, streaming Ollama `/api/chat`, GPU/CPU polling, and the console `/exec` client.
+- `app.js` - sign-in, streaming Ollama `/api/chat`, GPU/CPU polling, and the console `/exec` client.
 - `app.config.js` - Public configuration: GitHub client ID (not secret), Ollama endpoint, console host.
 - `app.config.example.js` - Safe template file for committing to a public repository.
 - `callback/index.html` - OAuth callback landing page (redirects to `/`).
 - `voice_server/gpu_server.py` - Host server: `GET /gpu`, `GET /system`, `POST /exec` (imports `console_server`).
 - `voice_server/console_server.py` - Authenticated remote-console module (`/exec`).
+- `voice_server/umbra_auth.py` - Sign-in: runs the GitHub device flow and issues Umbra session tokens.
 - `voice_server/start_console.bat` - Starts the host server and exposes it via `tailscale serve` on `:8443`.
 
 > The old always-listening voice/TTS interface was removed. The Finch/Pocket voice servers
@@ -52,9 +53,12 @@ This runs `gpu_server.py` on `127.0.0.1:5055` and exposes it through
 ### 4. Remote console
 The console terminal in the site sends commands to `POST /exec` on the host server.
 
-- The browser signs in with the **GitHub device flow** and holds a real OAuth access token.
-- `/exec` verifies that token against the GitHub API and only runs the command if the login
-  is in the allowlist.
+- Sign-in uses the **GitHub device flow**, run by the host server (`umbra_auth.py`) because GitHub
+  does not allow a web page to call it. The host server must be running to sign in.
+- When GitHub confirms an allowlisted login, the server discards the GitHub token and gives the
+  browser an Umbra session token, valid for 30 days. `/exec` accepts only that token.
+- Sessions are stored as hashes in `%LOCALAPPDATA%\Umbra\sessions.json`. Delete the file and
+  restart the server to sign everyone out.
 - Allowlist via environment variable (comma-separated GitHub logins), default `vaderporium`:
   ```
   setx UMBRA_CONSOLE_USERS "vaderporium"
@@ -66,3 +70,8 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
 ## Deploy to the subdomain
 Push `index.html`, `styles.css`, `app.js`, `app.config.js`, `app.config.example.js`,
 `callback/`, `.gitignore`, and `README.md` to the public GitHub repository serving the subdomain.
+
+## Tests
+```
+python -m unittest discover -s tests
+```

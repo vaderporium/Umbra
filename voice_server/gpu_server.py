@@ -2,7 +2,8 @@
 
     GET  /gpu          -> GPU usage, VRAM, temperature, fan, power (nvidia-smi)
     GET  /system       -> RAM usage, CPU usage, speed, temperature (WMI)
-    POST /exec         -> run a shell command (GitHub-token auth, see console_server)
+    POST /exec         -> run a shell command (needs a signed-in session, see console_server)
+    /auth/*            -> sign-in with GitHub (see umbra_auth)
     GET  /exec/health  -> console status
     GET  /health       -> {"ok": true, ...}
 
@@ -13,7 +14,7 @@ import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import gpu_stats, sys_stats
-import console_server
+import console_server, umbra_auth
 
 PORT = int(os.environ.get("FINCH_PORT", "5055"))
 ALLOWED_ORIGINS = {"https://umbra.vaderporium.com", "http://localhost", "http://127.0.0.1"}
@@ -46,6 +47,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.rstrip("/")
+        if umbra_auth.handle(self, "GET", p):
+            return
         if p == "/system":
             self._json(200, sys_stats.read())
         elif p == "/gpu":
@@ -59,7 +62,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path.rstrip("/") == "/exec":
+        p = self.path.rstrip("/")
+        if umbra_auth.handle(self, "POST", p):
+            return
+        if p == "/exec":
             console_server.handle_exec(self)
         else:
             self._json(404, {"error": "not found"})
