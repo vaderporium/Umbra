@@ -1,69 +1,36 @@
 """Remote console for Umbra: authenticated /exec endpoint.
 
-The browser gets a real GitHub OAuth access token via the device flow
-(client ID only, no secret - safe for a public repo) and sends it in the
-Authorization header. This server verifies the token against the GitHub API,
-checks the login is in the allowlist, then runs the command locally.
+The browser signs in through umbra_auth.py and sends the Umbra session token it
+gets back in the Authorization header. This server checks that session, then
+runs the command locally. GitHub tokens are not accepted here.
 
-    POST /exec  Authorization: Bearer <github_token>
+    POST /exec  Authorization: Bearer <umbra_session_token>
                 {"cmd": "...", "cwd": "D:\\optional", "shell": "cmd"|"powershell"}
         -> {"ok": true, "stdout": "...", "stderr": "...", "code": 0, "cwd": "..."}
 
     GET  /exec/health  -> {"ok": true, "service": "console", "allowed": ["..."]}
 
 Security:
-  - The token is sent only to api.github.com over HTTPS to read the user.
-  - Only logins in ALLOWED_USERS may execute.
+  - Only sessions of GitHub logins in UMBRA_CONSOLE_USERS may execute.
   - The token is never logged or returned.
   - This runs with the privileges of the user who started it. That is the
     point of the feature (remote console on the main host) - keep the
     allowlist tight and only run it on the Tailscale-exposed loopback.
 
 This module is imported by gpu_server.py; it can also run standalone:
-    python console_server.py            # serves only /exec + health on :5055
+    python console_server.py            # serves only sign-in, /exec + health on :5055
 """
 import json
 import os
 import subprocess
-import urllib.request
 
-ALLOWED_USERS = {
-    u.strip().lower()
-    for u in os.environ.get("UMBRA_CONSOLE_USERS", "vaderporium").split(",")
-    if u.strip()
-}
+import umbra_auth
+from umbra_auth import ALLOWED_USERS
+
 MAX_CMD = 8000          # characters
 MAX_OUT = 100000        # characters of stdout/stderr returned
 TIMEOUT = 60            # seconds per command
 EXEC_ENABLED = os.environ.get("UMBRA_CONSOLE_ENABLED", "1") != "0"
-
-
-def _verify_token(token):
-    """Return the GitHub login for a valid token, else None."""
-    if not token:
-        return None
-    req = urllib.request.Request(
-        "https://api.github.com/user",
-        headers={
-            "Authorization": "Bearer " + token,
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "umbra-console",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=8) as r:
-            data = json.loads(r.read().decode("utf-8", "replace"))
-            login = data.get("login")
-            return login.lower() if isinstance(login, str) else None
-    except Exception:
-        return None
-
-
-def _token_from(handler):
-    auth = handler.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        return auth[len("Bearer "):].strip()
-    return handler.headers.get("X-GitHub-Token", "").strip()
 
 
 def _clamp(s):
@@ -105,13 +72,9 @@ def handle_exec(handler):
     if not EXEC_ENABLED:
         handler._json(403, {"ok": False, "error": "console disabled"})
         return True
-    token = _token_from(handler)
-    login = _verify_token(token)
+    login = umbra_auth.user_for(umbra_auth.token_from(handler))
     if not login:
-        handler._json(401, {"ok": False, "error": "invalid or missing GitHub token"})
-        return True
-    if login not in ALLOWED_USERS:
-        handler._json(403, {"ok": False, "error": "user not allowed: " + login})
+        handler._json(401, {"ok": False, "error": "not signed in"})
         return True
 
     try:
@@ -153,7 +116,7 @@ def exec_health():
 
 
 if __name__ == "__main__":
-    # Standalone: serve only /exec + health (no GPU stats).
+    # Standalone: serve only sign-in, /exec + health (no GPU stats).
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     PORT = int(os.environ.get("FINCH_PORT", "5055"))
@@ -161,7 +124,7 @@ if __name__ == "__main__":
     class Handler(BaseHTTPRequestHandler):
         def _cors(self):
             origin = self.headers.get("Origin", "")
-            if origin.startswith(("https://umbra.vaderporium.com", "http://localhost", "http://127.0.0.1")):
+            if origin == "https://umbra.vaderporium.com" or origin.startswith(("http://localhost:", "http://127.0.0.1:")):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -185,13 +148,18 @@ if __name__ == "__main__":
 
         def do_GET(self):
             p = self.path.rstrip("/")
+            if umbra_auth.handle(self, "GET", p):
+                return
             if p in ("", "/health", "/exec/health"):
                 self._json(200, exec_health())
             else:
                 self._json(404, {"error": "not found"})
 
         def do_POST(self):
-            if self.path.rstrip("/") == "/exec":
+            p = self.path.rstrip("/")
+            if umbra_auth.handle(self, "POST", p):
+                return
+            if p == "/exec":
                 handle_exec(self)
             else:
                 self._json(404, {"error": "not found"})

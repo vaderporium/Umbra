@@ -1,6 +1,6 @@
 (() => {
     // Fallback config if app.config.js is not present
-    const CONFIG = window.APP_CONFIG || {
+    const CONFIG = typeof APP_CONFIG !== "undefined" ? APP_CONFIG : {
         GITHUB_CLIENT_ID: "Ov23ctG02H1FYhgbn0QY",
         REDIRECT_URI: "https://umbra.vaderporium.com/callback",
         OLLAMA_HOST: "https://devan-server.tail56690d.ts.net",
@@ -36,24 +36,24 @@
     }
     let ollamaHost = (savedHost || CONFIG.OLLAMA_HOST).replace(/\/api\/.*$/, "").replace(/\/+$/, "");
     const CONSOLE_HOST = (CONFIG.CONSOLE_HOST || "").replace(/\/+$/, "");
-    let ghToken = null;
+    let sessionToken = null;
 
-    // --- 1. GitHub Device-Flow OAuth (real access token; client ID only) ---
+    // --- 1. Sign-in (GitHub device flow, run by the host server; see voice_server/umbra_auth.py) ---
     function saveSession(token) {
-        localStorage.setItem("umbra_gh_session", JSON.stringify({
+        localStorage.setItem("umbra_session", JSON.stringify({
             authenticated: true, token: token, timestamp: Date.now()
         }));
     }
 
     function loadSession() {
         try {
-            const s = JSON.parse(localStorage.getItem("umbra_gh_session") || "null");
+            const s = JSON.parse(localStorage.getItem("umbra_session") || "null");
             if (s && s.token) return s.token;
         } catch (_) {}
         return null;
     }
 
-    function clearSession() { localStorage.removeItem("umbra_gh_session"); }
+    function clearSession() { localStorage.removeItem("umbra_session"); }
 
     function showLogin() {
         loginModal.classList.remove("hidden");
@@ -65,10 +65,30 @@
         appInterface.classList.remove("hidden");
         ollamaHostInput.value = ollamaHost;
         fetchOllamaModels();
-        termPrint("Type a command and press Enter. GitHub identity verified via device flow.", "dim");
+        termPrint("Type a command and press Enter.", "dim");
     }
 
     function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    // Call the host server's /auth/* endpoints. Throws with .status set when it answers with an error.
+    async function authCall(path, method, body, token) {
+        const headers = {};
+        if (body) headers["Content-Type"] = "application/json";
+        if (token) headers["Authorization"] = "Bearer " + token;
+        let res;
+        try {
+            res = await fetch(CONSOLE_HOST + path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+        } catch (_) {
+            throw new Error("can't reach devan-server. Check that the host server is running and this device is on Tailscale");
+        }
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const err = new Error(d.error || "HTTP " + res.status);
+            err.status = res.status;
+            throw err;
+        }
+        return d;
+    }
 
     async function startDeviceFlow() {
         githubLoginBtn.disabled = true;
@@ -76,43 +96,37 @@
         msgEl.textContent = "Contacting GitHub...";
         msgEl.classList.remove("hidden");
         try {
-            const res = await fetch("https://github.com/login/device/code", {
-                method: "POST",
-                headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-                body: new URLSearchParams({ client_id: CONFIG.GITHUB_CLIENT_ID, scope: "read:user" })
-            });
-            if (!res.ok) throw new Error("device code request failed (" + res.status + ")");
-            const d = await res.json();
-            if (!d.device_code) throw new Error(d.error_description || d.error || "no device code");
-            msgEl.innerHTML = "Go to <strong>github.com/login/device</strong> and enter code <strong class=\"df-code\">" +
-                d.user_code + "</strong> — this window will continue automatically.";
-            window.open(d.verification_uri || "https://github.com/login/device", "_blank");
-            const interval = Math.max(3, d.interval || 5) * 1000;
-            const deadline = Date.now() + (d.expires_in || 900) * 1000;
-            while (Date.now() < deadline) {
-                await sleep(interval);
-                const pr = await fetch("https://github.com/login/oauth/access_token", {
-                    method: "POST",
-                    headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-                    body: new URLSearchParams({
-                        client_id: CONFIG.GITHUB_CLIENT_ID,
-                        device_code: d.device_code,
-                        grant_type: "urn:ietf:params:oauth:grant-type:device_code"
-                    })
-                });
-                const p = await pr.json();
-                if (p.access_token) {
-                    ghToken = p.access_token;
-                    saveSession(ghToken);
+            const d = await authCall("/auth/start", "POST");
+            // A link to tap, not window.open: iPhone blocks pop-ups opened after a network call.
+            const link = document.createElement("a");
+            link.href = d.verification_uri;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = "Open GitHub";
+            const code = document.createElement("strong");
+            code.className = "df-code";
+            code.textContent = d.user_code;
+            msgEl.replaceChildren(link, " and enter code ", code, ". This page continues by itself.");
+            let interval = d.interval;
+            for (;;) {
+                await sleep(interval * 1000);
+                let p;
+                try {
+                    p = await authCall("/auth/poll", "POST", { flow: d.flow });
+                } catch (e) {
+                    // A phone drops requests while the GitHub tab is in front; the sign-in itself is still valid.
+                    if (!e.status || e.status === 502) continue;
+                    throw e;
+                }
+                if (p.status === "ok") {
+                    sessionToken = p.token;
+                    saveSession(sessionToken);
                     msgEl.classList.add("hidden");
                     showApp();
                     return;
                 }
-                if (p.error === "slow_down") { await sleep(5000); continue; }
-                if (p.error === "authorization_pending") continue;
-                throw new Error(p.error_description || p.error || "authorization failed");
+                interval = p.interval;
             }
-            throw new Error("sign-in timed out");
         } catch (e) {
             msgEl.textContent = "Sign-in failed: " + e.message;
         } finally {
@@ -121,25 +135,23 @@
     }
 
     async function initAuth() {
+        localStorage.removeItem("umbra_gh_session");   // GitHub token kept by older versions
         const token = loadSession();
         if (!token) { showLogin(); return; }
-        // Validate the stored token once against the GitHub API.
         try {
-            const r = await fetch("https://api.github.com/user", {
-                headers: { "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json" }
-            });
-            if (!r.ok) throw new Error("expired");
-            ghToken = token;
-            showApp();
-        } catch (_) {
-            clearSession();
-            showLogin();
+            await authCall("/auth/session", "GET", null, token);
+        } catch (e) {
+            if (e.status === 401) { clearSession(); showLogin(); return; }
+            // Host server unreachable: keep the session, the panels show it as offline.
         }
+        sessionToken = token;
+        showApp();
     }
 
     function logout() {
+        if (sessionToken) authCall("/auth/logout", "POST", null, sessionToken).catch(() => {});
         clearSession();
-        ghToken = null;
+        sessionToken = null;
         showLogin();
     }
 
@@ -150,12 +162,14 @@
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             if (data.models && data.models.length > 0) {
+                const saved = localStorage.getItem("umbra_model");
+                const wanted = data.models.some(m => m.name === saved) ? saved : CONFIG.DEFAULT_MODEL;
                 modelSelect.innerHTML = "";
                 data.models.forEach(m => {
                     const opt = document.createElement("option");
                     opt.value = m.name;
                     opt.textContent = m.name;
-                    if (m.name === CONFIG.DEFAULT_MODEL) opt.selected = true;
+                    if (m.name === wanted) opt.selected = true;
                     modelSelect.appendChild(opt);
                 });
                 appendSystemMessage(`Connected to Ollama (${data.models.length} models available).`);
@@ -191,21 +205,24 @@
             const decoder = new TextDecoder();
             assistantMsgEl.textContent = "";
 
+            // One JSON object per line, but a network chunk can end mid-line: keep the rest for the next one.
+            let pending = "";
             while (true) {
                 const { done, value } = await reader.read();
-                if (done) break;
-                const chunk = decoder.decode(value, { stream: true });
-                const lines = chunk.split("\n").filter(Boolean);
+                pending += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+                const lines = pending.split("\n");
+                pending = lines.pop();
                 for (const line of lines) {
-                    try {
-                        const parsed = JSON.parse(line);
-                        if (parsed.message && parsed.message.content) {
-                            fullReply += parsed.message.content;
-                            assistantMsgEl.textContent = fullReply;
-                            chatLog.scrollTop = chatLog.scrollHeight;
-                        }
-                    } catch (_) { /* ignore partial JSON chunks */ }
+                    if (!line.trim()) continue;
+                    const parsed = JSON.parse(line);
+                    if (parsed.error) throw new Error(parsed.error);
+                    if (parsed.message && parsed.message.content) {
+                        fullReply += parsed.message.content;
+                        assistantMsgEl.textContent = fullReply;
+                        chatLog.scrollTop = chatLog.scrollHeight;
+                    }
                 }
+                if (done) break;
             }
 
             conversationHistory.push({ role: "assistant", content: fullReply });
@@ -233,7 +250,7 @@
     }
 
     async function runCommand(cmd) {
-        if (!ghToken) { termPrint("Not signed in.", "err"); return; }
+        if (!sessionToken) { termPrint("Not signed in.", "err"); return; }
         if (!CONSOLE_HOST) { termPrint("No console host configured.", "err"); return; }
         termPrint((termCwd.value ? termCwd.value : "~") + "> " + cmd, "cmd");
         termSetState("running...", "busy");
@@ -242,7 +259,7 @@
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": "Bearer " + ghToken
+                    "Authorization": "Bearer " + sessionToken
                 },
                 body: JSON.stringify({
                     cmd: cmd,
@@ -254,7 +271,7 @@
             if (res.status === 401) {
                 termPrint("Session expired - sign in again.", "err");
                 termSetState("unauthorized", "off");
-                clearSession(); ghToken = null; showLogin();
+                clearSession(); sessionToken = null; showLogin();
                 return;
             }
             if (res.status === 403) {
@@ -559,6 +576,7 @@
     // --- Event Listeners ---
     githubLoginBtn.addEventListener("click", startDeviceFlow);
     logoutBtn.addEventListener("click", logout);
+    modelSelect.addEventListener("change", () => localStorage.setItem("umbra_model", modelSelect.value));
 
     saveHostBtn.addEventListener("click", () => {
         const newHost = ollamaHostInput.value.trim().replace(/\/api\/.*$/, "").replace(/\/+$/, "");
