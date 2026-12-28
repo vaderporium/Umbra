@@ -163,6 +163,8 @@
         showLogin();
     }
 
+    const CLAUDE_MODELS = [["claude:auto", "Claude: automatic"], ["claude:quick", "Claude: quick (Haiku)"], ["claude:work", "Claude: work (Opus)"]];
+
     // --- 2. Models: Claude through the host server, Ollama directly ---
     async function loadModels() {
         const [claude, ollama] = await Promise.all([
@@ -170,11 +172,11 @@
             fetch(`${ollamaHost}/api/tags`).then(r => r.ok ? r.json() : Promise.reject()).then(d => d.models || []).catch(() => null)
         ]);
         const options = [], notices = [];
-        if (claude.ready) options.push(["claude:auto", "Claude: automatic"], ["claude:quick", "Claude: quick (Haiku)"], ["claude:work", "Claude: work (Opus)"]);
+        if (claude.ready) options.push(...CLAUDE_MODELS);
         else notices.push("Claude is off: " + claude.problem);
         if (ollama) ollama.forEach(m => options.push([m.name, "Private: " + m.name]));
         else notices.push(`Could not reach Ollama at ${ollamaHost}. Check CORS (OLLAMA_ORIGINS) and host URL.`);
-        if (!options.length) { notices.forEach(appendSystemMessage); return; }
+        if (!options.length) { notices.forEach(appendSystemMessage); watchForClaude(); return; }
         const has = v => options.some(o => o[0] === v);
         const saved = localStorage.getItem("umbra_model");
         modelSelect.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
@@ -183,6 +185,23 @@
         usingClaude = null;
         await modelChanged();
         notices.forEach(appendSystemMessage);
+        if (!claude.ready) watchForClaude();
+    }
+
+    // Claude was off when the page loaded, for example during a restart: notice when it is back.
+    let claudeWatch = 0;
+    function watchForClaude() {
+        clearTimeout(claudeWatch);
+        claudeWatch = setTimeout(async () => {
+            if (!sessionToken) return;          // signing in loads the models again
+            const d = document.hidden ? {} : await authCall("/claude/status", "GET", null, sessionToken).catch(() => ({}));
+            if (!d.ready || isProcessing) { watchForClaude(); return; }
+            if (!conversationHistory.length) { await loadModels(); return; }
+            // A private chat is open: leave it alone and only offer Claude in the menu.
+            modelSelect.prepend(...CLAUDE_MODELS.map(([value, label]) => new Option(label, value)));
+            showSpent(d);
+            appendSystemMessage("Claude is on again. Choose it in the menu at the top.");
+        }, 8000);
     }
 
     function showSpent(d) {
@@ -351,6 +370,7 @@
 
         const assistantMsgEl = appendMessage("assistant", "...");
         let fullReply = "";
+        const slow = setTimeout(() => { assistantMsgEl.textContent = "Loading the model on your PC..."; }, 6000);
 
         try {
             const response = await fetch(`${ollamaHost}/api/chat`, {
@@ -365,10 +385,10 @@
 
             if (!response.ok) throw new Error(`Ollama API error: ${response.status}`);
 
-            assistantMsgEl.textContent = "";
             await readJsonLines(response, parsed => {
                 if (parsed.error) throw new Error(parsed.error);
                 if (parsed.message && parsed.message.content) {
+                    clearTimeout(slow);
                     fullReply += parsed.message.content;
                     assistantMsgEl.textContent = fullReply;
                     chatLog.scrollTop = chatLog.scrollHeight;
@@ -379,6 +399,7 @@
         } catch (err) {
             assistantMsgEl.textContent = `Error: ${err.message}`;
         } finally {
+            clearTimeout(slow);
             setBusy(false);
         }
     }
