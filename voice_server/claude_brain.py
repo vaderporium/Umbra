@@ -142,9 +142,9 @@ def _open(db):
     if _opened == DATA_DIR:
         return
     columns = [c[1] for c in db.execute("PRAGMA table_info(conversations)")]
-    for name in ("agent", "state"):
+    for name, kind in (("agent", "TEXT"), ("state", "TEXT"), ("cost", "REAL")):
         if name not in columns:
-            db.execute("ALTER TABLE conversations ADD COLUMN %s TEXT" % name)
+            db.execute("ALTER TABLE conversations ADD COLUMN %s %s" % (name, kind))
     db.execute("INSERT OR IGNORE INTO conversations(id, title, updated) VALUES(?,?,?)", (MAIN, MAIN_TITLE, time.time()))
     cut_off = "SELECT id FROM conversations WHERE state IN ('waiting', 'running')"
     db.execute("INSERT INTO messages(conversation, role, text, time) "
@@ -414,7 +414,7 @@ async def _run(turn):
 
     try:
         os.makedirs(HOME_DIR, exist_ok=True)
-        session = _query("SELECT session FROM conversations WHERE id=?", (turn.conversation,))[0][0]
+        session, before = _query("SELECT session, COALESCE(cost, 0) FROM conversations WHERE id=?", (turn.conversation,))[0]
         with _state_lock:       # what the other running turns may still spend is not free to use
             reserved = sum(t.budget for t in _turns.values())
         turn.budget = max(0.01, min(TURN_LIMIT, MONTHLY_LIMIT - spent_this_month() - reserved))
@@ -446,10 +446,12 @@ async def _run(turn):
                             _add(turn.conversation, "tool", _describe(b.name, b.input))
                             turn.send("tool", text=_describe(b.name, b.input))
                 elif isinstance(m, ResultMessage):
-                    if m.total_cost_usd:
-                        _query("INSERT INTO spending VALUES(?,?)", (time.time(), m.total_cost_usd))
-                    _query("UPDATE conversations SET session=?, updated=? WHERE id=?",
-                           (m.session_id, time.time(), turn.conversation))
+                    # The SDK reports what the whole conversation has cost so far, not only this turn.
+                    total = m.total_cost_usd or before
+                    _query("INSERT INTO spending VALUES(?,?)",
+                           (time.time(), total - before if total >= before else total))
+                    _query("UPDATE conversations SET session=?, updated=?, cost=? WHERE id=?",
+                           (m.session_id, time.time(), total, turn.conversation))
                     if turn.stopped:
                         fail("Stopped.")
                     elif m.subtype == "error_max_budget_usd":
