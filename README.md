@@ -76,10 +76,10 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
    Never put it in this repository.
 3. Reload Umbra. **Claude: quick** uses Haiku, **Claude: work** uses Opus, **Private** uses Ollama.
 
-- Claude's own folder is `%USERPROFILE%\Jarvis`. It can read there and search the web without asking.
+- Claude's own folder is `%USERPROFILE%\Umbra`. It can read there and search the web without asking.
   Commands, file changes, web pages and other folders wait for **Allow** in the chat, for up to 5 minutes.
 - Chats and spending are saved in `%LOCALAPPDATA%\Umbra\umbra.db`. Private chats are not saved.
-- Settings (environment variables): `UMBRA_JARVIS_DIR`, `UMBRA_JARVIS_FOLDERS` (more folders it may read,
+- Settings (environment variables): `UMBRA_DIR`, `UMBRA_FOLDERS` (more folders it may read,
   separated by `;`), `UMBRA_MONTHLY_LIMIT_USD` (default 90), `UMBRA_TURN_LIMIT_USD` (default 5 per message).
 - Umbra's spending figure is its own estimate. The Claude Console shows the real one.
 

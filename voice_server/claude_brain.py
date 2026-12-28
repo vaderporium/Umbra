@@ -13,7 +13,7 @@ Every address needs a signed-in Umbra session (see umbra_auth.py).
     POST /claude/stop     {"conversation"}
 
 What Claude may do without a tap: search the web, and read files inside its own
-folder (JARVIS_DIR) and UMBRA_JARVIS_FOLDERS. Everything else that needs
+folder (HOME_DIR) and UMBRA_FOLDERS. Everything else that needs
 permission, such as commands, changes, opening web pages and other folders,
 waits for a tap and is refused after APPROVAL_SECONDS.
 
@@ -43,15 +43,15 @@ MODELS = {"quick": "claude-haiku-5-5", "work": "claude-opus-5-6"}
 TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "PowerShell", "WebSearch", "WebFetch"]
 DATA_DIR = os.path.dirname(umbra_auth.SESSION_FILE) or "."
 KEY_FILE = os.path.join(DATA_DIR, "anthropic_key.txt")
-JARVIS_DIR = os.environ.get("UMBRA_JARVIS_DIR") or os.path.join(os.path.expanduser("~"), "Jarvis")
-FOLDERS = [p.strip() for p in os.environ.get("UMBRA_JARVIS_FOLDERS", "").split(";") if p.strip()]
+HOME_DIR = os.environ.get("UMBRA_DIR") or os.path.join(os.path.expanduser("~"), "Umbra")
+FOLDERS = [p.strip() for p in os.environ.get("UMBRA_FOLDERS", "").split(";") if p.strip()]
 MONTHLY_LIMIT = float(os.environ.get("UMBRA_MONTHLY_LIMIT_USD", "90"))
 TURN_LIMIT = float(os.environ.get("UMBRA_TURN_LIMIT_USD", "5"))
 APPROVAL_SECONDS = 300
 PING_SECONDS = 15
 MAX_TEXT = 100000
 
-PROMPT = """You are Jarvis, the personal assistant inside Umbra, running on the user's Windows PC (devan-server).
+PROMPT = """You are Umbra, the personal assistant running on the user's Windows PC (devan-server).
 Your working folder is yours to keep files in. The user reads you on a phone or PC as plain text, so keep
 answers short and don't use tables or heavy Markdown.
 Commands, file changes, web pages and folders outside your own need the user's approval, which the app asks
@@ -172,7 +172,7 @@ def _options(turn, mode, session, budget):
 
     return ClaudeAgentOptions(
         model=MODELS[mode], system_prompt=PROMPT, tools=TOOLS,
-        permission_mode="default", can_use_tool=ask, cwd=JARVIS_DIR, add_dirs=FOLDERS, resume=session,
+        permission_mode="default", can_use_tool=ask, cwd=HOME_DIR, add_dirs=FOLDERS, resume=session,
         include_partial_messages=True, max_budget_usd=budget,
         # Nothing on the PC's own Claude Code setup may loosen these rules or switch the billing.
         setting_sources=[], strict_mcp_config=True,
@@ -193,7 +193,7 @@ async def _run(turn, text, mode, session):
         turn.send("error", text=message)
 
     try:
-        os.makedirs(JARVIS_DIR, exist_ok=True)
+        os.makedirs(HOME_DIR, exist_ok=True)
         budget = max(0.01, min(TURN_LIMIT, MONTHLY_LIMIT - spent_this_month()))
         async with ClaudeSDKClient(_options(turn, mode, session, budget)) as client:
             turn.client = client

@@ -53,7 +53,7 @@ class ClaudeTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         FakeClient.seen = []
-        for name, value in {"DATA_DIR": self.dir.name, "JARVIS_DIR": os.path.join(self.dir.name, "j"),
+        for name, value in {"DATA_DIR": self.dir.name, "HOME_DIR": os.path.join(self.dir.name, "j"),
                             "ClaudeSDKClient": FakeClient, "_key": lambda: "k", "APPROVAL_SECONDS": 5}.items():
             p = mock.patch.object(claude_brain, name, value)
             p.start()
