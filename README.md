@@ -116,4 +116,6 @@ Push `index.html`, `styles.css`, `app.js`, `call.js`, `app.config.js`, `app.conf
 ```
 python -m unittest discover -s tests
 ```
+`node tests/test_wake.js` checks which phrases wake Umbra.
+
 The Claude tests are skipped unless `voice_server/requirements.txt` is installed.

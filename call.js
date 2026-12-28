@@ -5,12 +5,28 @@
 //
 // app.js supplies: post(path, body) -> Response from devan-server, ask(text, onText) -> a promise that ends with the
 // reply, stopReply(), and show(state, note) for the call bar.
+
+// If someone calls Umbra, returns what they say after that ("" for just "hey Umbra"), otherwise null. Speech
+// recognition often mishears the name, so what it made of test recordings counts too: "Okay, umbrella",
+// "Bookie umbra", "Hayumbra", "And hey, Umbra". During a conversation, "Stop, Umbra" is a normal sentence.
+function afterWakePhrase(text, inConversation) {
+    const patterns = [
+        /^\W*(?:(?:and|but|so|oh|um|uh)\W+)?(?:hey|hay|hi|hello|okay|ok)\W+(?:umbrah?|umbrella|ombra|umber|umbro|ambra|embra)\b\W*/i,
+        /^\W*(?:(?!pen)\w{1,3})?umbra\b\W*/i,          // "Umbra", "Heyumbra", "Tumbra"
+    ];
+    if (!inConversation) patterns.push(/^\W*(?!(?:good)?bye\b)\w+\W+umbra\b\W*/i);     // any one word before the exact name
+    for (const p of patterns) {
+        const found = text.match(p);
+        if (found) return text.slice(found[0].length);
+    }
+    return null;
+}
+
 function createCall({ post, ask, stopReply, show }) {
     const RATE = 16000;                 // what the speech recognition expects
     const PAUSE = 0.9;                  // seconds of silence that end a sentence
     const LONGEST = 28;                 // seconds; the server takes 30
     const AWAKE_MS = 30000;             // how long Umbra keeps listening without "hey Umbra"
-    const WAKE = /^\W*(?:hey|hay|hi|hello|okay|ok)\W+(?:umbra|umbrah|ombra|umber|umbro|ambra|embra)\b\W*/i;
     const GOODBYE = /^\W*(?:good ?bye|bye|bye bye|that's all|that is all|stop listening|go to sleep)(?:\W+umbra)?\W*$/i;
 
     let on = false, state = "off";
@@ -62,6 +78,9 @@ function createCall({ post, ask, stopReply, show }) {
         };
         s.add = text => {
             s.rest += text;
+            // A long first sentence starts sooner when its first part is spoken by itself.
+            const start = !s.said && s.rest.length > 80 && s.rest.match(/^[^.!?:;\n]{25,}?,\s/);
+            if (start) { queue(start[0].trim()); s.rest = s.rest.slice(start[0].length); }
             for (;;) {
                 const end = s.rest.search(/[.!?:;]["')\]]*\s|\n/);
                 if (end < 0) break;
@@ -134,8 +153,8 @@ function createCall({ post, ask, stopReply, show }) {
         }
         if (!on) return;
         if (!text || (duringSpeech && isEcho(text))) { resumeSpeech(); return; }
-        const wake = text.match(WAKE);
-        if (wake) text = text.slice(wake[0].length);
+        const called = afterWakePhrase(text, meant), wake = called !== null;
+        if (wake) text = called;
         else if (!meant) { resumeSpeech(); return; }       // said to someone else
         if (speech && (duringSpeech || !answering)) speech.cancel();
         resumeSpeech();

@@ -37,10 +37,13 @@ RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 EARS = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 MOUTH = "sherpa-onnx-pocket-tts-int8-2026-01-26"
 VAD = "silero_vad.onnx"
-DOWNLOADS = {       # name in FOLDER -> address
-    EARS: RELEASES + "asr-models/" + EARS + ".tar.bz2",
-    MOUTH: RELEASES + "tts-models/" + MOUTH + ".tar.bz2",
-    VAD: RELEASES + "asr-models/" + VAD}
+DOWNLOADS = {       # name in FOLDER -> address, SHA-256
+    EARS: (RELEASES + "asr-models/" + EARS + ".tar.bz2",
+           "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775"),
+    MOUTH: (RELEASES + "tts-models/" + MOUTH + ".tar.bz2",
+            "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"),
+    VAD: (RELEASES + "asr-models/" + VAD,
+          "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")}
 FINCH = r"C:\Users\devan\DoTell-Godot\data\voice\refs_v2\finch.wav"
 THREADS = 4
 RATE = 16000
@@ -129,7 +132,8 @@ def say(text):
     with _lock:
         _, mouth, style = _load()
         audio = mouth.generate(text, style)
-    samples = np.clip(np.asarray(audio.samples, np.float32), -1, 1)
+    samples = np.asarray(audio.samples, np.float32)
+    samples = samples * (0.9 / max(0.05, float(np.abs(samples).max(initial=0))))       # voices differ in loudness
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
         w.setnchannels(1)
@@ -185,22 +189,20 @@ def handle(handler, path):
 
 
 def download():
-    """Fetch what is missing. Each file is read back from disk and compared, in case it was damaged on the way."""
+    """Fetch what is missing, and check each file as it was saved."""
     os.makedirs(FOLDER, exist_ok=True)
-    for name, address in DOWNLOADS.items():
+    for name, (address, expected) in DOWNLOADS.items():
         target = os.path.join(FOLDER, name)
         if os.path.exists(target):
             continue
         print("Downloading %s ..." % name, flush=True)
         part = os.path.join(FOLDER, "download.part")
-        arrived = hashlib.sha256()
         with urllib.request.urlopen(address, timeout=60) as r, open(part, "wb") as f:
             while chunk := r.read(1 << 20):
-                arrived.update(chunk)
                 f.write(chunk)
         with open(part, "rb") as f:
-            if hashlib.file_digest(f, "sha256").digest() != arrived.digest():
-                raise SystemExit("%s was damaged while saving. Run this again." % name)
+            if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                raise SystemExit("%s arrived damaged. Run this again." % name)
         if address.endswith(".tar.bz2"):
             unpacked = os.path.join(FOLDER, "unpacked")
             with tarfile.open(part) as t:

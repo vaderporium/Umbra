@@ -74,6 +74,7 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual((status, self.mouth.text), (200, "Hi , see this or the link"))
         with wave.open(io.BytesIO(sound)) as w:
             self.assertEqual((w.getframerate(), w.getnframes()), (24000, 3))
+            self.assertEqual(max(memoryview(w.readframes(3)).cast("h")), 29490)      # as loud as every other voice
         self.assertEqual(self.post("/voice/say", b'{"text": "..."}')[0], 400)
         self.assertEqual(self.post("/voice/say", b"nonsense")[0], 400)
 
