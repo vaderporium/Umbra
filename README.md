@@ -16,6 +16,7 @@ all behind **GitHub OAuth**.
 - `voice_server/console_server.py` - Authenticated remote-console module (`/exec`).
 - `voice_server/umbra_auth.py` - Sign-in: runs the GitHub device flow and issues Umbra session tokens.
 - `voice_server/claude_brain.py` - Claude chat: Agent SDK, approval taps, history and spending (`/claude/*`).
+- `voice_server/code_map.py` - Lets Claude look things up in Graphify code maps.
 - `voice_server/start_console.bat` - Starts the host server and exposes it via `tailscale serve` on `:8443`.
 
 > The old always-listening voice/TTS interface was removed. The Finch/Pocket voice servers
@@ -74,11 +75,18 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
 1. Create an API key in the [Claude Console](https://platform.claude.com/).
 2. On the host PC, save it as the only line of `%LOCALAPPDATA%\Umbra\anthropic_key.txt`.
    Never put it in this repository.
-3. Reload Umbra. **Claude: quick** uses Haiku, **Claude: work** uses Opus, **Private** uses Ollama.
+3. Reload Umbra. **Claude: automatic** starts each message on Haiku, which hands harder ones to Opus.
+   **Claude: quick** always uses Haiku, **Claude: work** always uses Opus, and **Private** uses Ollama.
+   Umbra never moves a private chat to Claude.
 
 - Claude's own folder is `%USERPROFILE%\Umbra`. It can read there and search the web without asking.
   Commands, file changes, web pages and other folders wait for **Allow** in the chat, for up to 5 minutes.
 - Chats and spending are saved in `%LOCALAPPDATA%\Umbra\umbra.db`. Private chats are not saved.
+- Code maps: with [Graphify](https://graphify.com) installed and a map built (`graphify update .` in the
+  project folder), list the folders in `UMBRA_CODE_MAPS`, separated by `;`. Claude then looks up where
+  things are in the map and reads only those lines, instead of searching whole files. It can read those
+  folders without asking. Run `graphify update .` again after code changes. Set `UMBRA_GRAPHIFY` to the
+  full path of graphify if it isn't on `PATH`.
 - Settings (environment variables): `UMBRA_DIR`, `UMBRA_FOLDERS` (more folders it may read,
   separated by `;`), `UMBRA_MONTHLY_LIMIT_USD` (default 90), `UMBRA_TURN_LIMIT_USD` (default 5 per message).
 - Umbra's spending figure is its own estimate. The Claude Console shows the real one.

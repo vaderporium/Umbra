@@ -181,6 +181,8 @@ header {
 
 .header-controls {
     display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
     align-items: center;
     gap: 0.6rem;
 }
@@ -503,4 +505,9 @@ select:focus, input[type="text"]:focus {
     max-height: 16rem;
     overflow-y: auto;
     margin-top: 0.4rem;
+}
+
+/* iPhone zooms the page into any field with text under 16px, which cuts off the right side. */
+@media (max-width: 600px) {
+    select, input[type="text"], .term-options input, .term-input-bar input { font-size: 16px; }
 }
