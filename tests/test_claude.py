@@ -1,6 +1,7 @@
 """Claude chat tests: the real HTTP server and storage, with a scripted stand-in for the SDK client."""
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -23,6 +24,7 @@ from claude_agent_sdk import PermissionResultAllow, ResultMessage, StreamEvent, 
 class FakeClient:
     """Asks to run the command after 'run ', otherwise replies with text."""
     seen = []
+    asked = []
     switched_to = None
 
     def __init__(self, options):
@@ -40,11 +42,18 @@ class FakeClient:
 
     async def query(self, text):
         self.text = text
+        FakeClient.asked.append(text)
 
     async def receive_response(self):
         reply = "hello"
         if self.text == "hard":
             await self.options.mcp_servers["umbra"][0].handler({})
+        tools = {t.name: t.handler for t in self.options.mcp_servers.get("umbra", [])}
+        for line in self.text.split("\n"):
+            if line.startswith("start "):
+                _, agent, wake, task = line.split(" ", 3)
+                r = await tools["start_thread"]({"agent": agent, "title": task, "task": task, "continue_after": wake == "yes"})
+                reply = r["content"][0]["text"]
         if self.text.startswith("run "):
             answer = await self.options.can_use_tool("Bash", {"command": self.text[4:]}, ToolPermissionContext())
             reply = "ran" if isinstance(answer, PermissionResultAllow) else "not run"
@@ -59,6 +68,7 @@ class ClaudeTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         FakeClient.seen = []
+        FakeClient.asked = []
         FakeClient.switched_to = None
         for name, value in {"DATA_DIR": self.dir.name, "HOME_DIR": os.path.join(self.dir.name, "j"),
                             "ClaudeSDKClient": FakeClient,
@@ -154,6 +164,104 @@ class ClaudeTest(unittest.TestCase):
     def test_a_manual_choice_is_never_switched(self):
         self.chat("hi", mode="quick")
         self.assertEqual(FakeClient.seen[0].mcp_servers, {})
+
+    def wait_for(self, check):
+        for _ in range(60):
+            value = check()
+            if value:
+                return value
+            time.sleep(0.05)
+        self.fail("timed out")
+
+    def threads(self):
+        return self.call("GET", "/claude/threads")[1]["threads"]
+
+    def main_chat(self):
+        return [(m["role"], m["text"]) for m in self.call("GET", "/claude/conversations/main")[1]["messages"]]
+
+    def test_main_chat_is_always_there_and_first(self):
+        self.chat("side chat")
+        self.assertEqual(self.call("GET", "/claude/conversations")[1]["conversations"][0]["id"], "main")
+
+    def test_only_the_main_chat_can_start_threads(self):
+        self.chat("hi", conversation="main")
+        self.chat("hi", mode="auto")
+        names = [[t.name for t in o.mcp_servers.get("umbra", [])] for o in FakeClient.seen]
+        self.assertEqual(names, [["start_thread", "message_thread", "threads"], ["use_opus"]])
+
+    def test_thread_uses_its_agent_type_and_reports_without_a_paid_turn(self):
+        self.chat("start researcher no compare", conversation="main")
+        self.wait_for(lambda: [t for t in self.threads() if t["state"] == "done"])
+        self.wait_for(lambda: self.main_chat()[-1][0] == "thread")
+        thread = FakeClient.seen[1]
+        self.assertEqual(thread.tools, claude_brain.agents.READ_ONLY)
+        self.assertNotIn("this is the main chat", str(thread.system_prompt).lower())
+        time.sleep(0.2)
+        self.assertEqual(len(FakeClient.seen), 2)
+        self.assertIn("finished: compare", self.main_chat()[-1][1])
+        self.chat("and now?", conversation="main")      # Claude reads the result here, once
+        self.chat("thanks", conversation="main")
+        self.assertIn("hello", FakeClient.asked[2])
+        self.assertTrue(FakeClient.asked[2].endswith("The user says:\nand now?"))
+        self.assertEqual(FakeClient.asked[3], "thanks")
+        # The threads stay out of the list of chats.
+        self.assertEqual([c["id"] for c in self.call("GET", "/claude/conversations")[1]["conversations"]], ["main"])
+
+    def test_main_continues_by_itself_only_when_it_asked_to(self):
+        self.chat("start coder yes build", conversation="main")
+        self.wait_for(lambda: len(FakeClient.asked) == 3)
+        self.assertIn("build", FakeClient.asked[2])
+        self.wait_for(lambda: not self.call("GET", "/claude/conversations/main")[1]["running"])
+        self.assertEqual([r for r, _ in self.main_chat()].count("user"), 1)
+
+    def test_threads_over_the_limit_wait_their_turn(self):
+        with mock.patch.object(claude_brain, "MAX_THREADS", 1):
+            self.chat("start pc no run one\nstart pc no run two", conversation="main")
+            self.wait_for(lambda: self.threads()[0]["approvals"] or self.threads()[1]["approvals"])
+            states = {t["title"]: t["state"] for t in self.threads()}
+            self.assertEqual(states, {"run one": "running", "run two": "waiting"})
+            for title in ("run one", "run two"):
+                id_ = next(t["id"] for t in self.threads() if t["title"] == title)
+                ask = self.wait_for(lambda: self.call("GET", "/claude/conversations/" + id_)[1]["approvals"])
+                self.call("POST", "/claude/approve", {"id": ask[0]["id"], "allow": True})
+            self.wait_for(lambda: all(t["state"] == "done" for t in self.threads()))
+
+    def test_a_waiting_thread_can_be_stopped(self):
+        with mock.patch.object(claude_brain, "MAX_THREADS", 1):
+            self.chat("start pc no run one\nstart pc yes run two", conversation="main")
+            ids = {t["title"]: t["id"] for t in self.threads()}
+            self.call("POST", "/claude/stop", {"conversation": ids["run two"]})
+            self.assertEqual({t["title"]: t["state"] for t in self.threads()}["run two"], "stopped")
+            ask = self.wait_for(lambda: self.call("GET", "/claude/conversations/" + ids["run one"])[1]["approvals"])
+            self.call("POST", "/claude/approve", {"id": ask[0]["id"], "allow": True})
+            self.wait_for(lambda: all(t["state"] != "running" for t in self.threads()))
+        self.assertNotIn("run two", FakeClient.asked)
+
+    def test_the_user_can_write_in_a_thread(self):
+        self.chat("start coder no build", conversation="main")
+        id_ = self.wait_for(lambda: [t for t in self.threads() if t["state"] == "done"])[0]["id"]
+        self.wait_for(lambda: len(self.main_chat()) > 2)
+        before = len(self.main_chat())
+        self.assertEqual(self.said(self.chat("more", conversation=id_, mode="quick")), "hello")
+        self.assertEqual((FakeClient.seen[-1].model, FakeClient.seen[-1].resume), (claude_brain.MODELS["work"], "s1"))
+        self.assertEqual(len(self.main_chat()), before)
+
+    def test_older_database_is_updated_and_cut_off_threads_are_closed(self):
+        self.chat("start coder no build", conversation="main")
+        self.wait_for(lambda: [t for t in self.threads() if t["state"] == "done"])
+        claude_brain._query("UPDATE conversations SET state='running' WHERE agent='coder'")
+        with mock.patch.object(claude_brain, "_opened", None):
+            self.assertEqual(self.threads()[0]["state"], "stopped")
+        old = tempfile.TemporaryDirectory()
+        self.addCleanup(old.cleanup)
+        db = sqlite3.connect(os.path.join(old.name, "umbra.db"))
+        db.execute("CREATE TABLE conversations(id TEXT PRIMARY KEY, title TEXT, session TEXT, updated REAL)")
+        db.execute("INSERT INTO conversations VALUES('a','old chat','s',1)")
+        db.commit()
+        db.close()
+        with mock.patch.object(claude_brain, "DATA_DIR", old.name):
+            d = self.call("GET", "/claude/conversations")[1]["conversations"]
+        self.assertEqual([c["title"] for c in d], [claude_brain.MAIN_TITLE, "old chat"])
 
     def test_monthly_limit(self):
         with mock.patch.object(claude_brain, "MONTHLY_LIMIT", 0.2):

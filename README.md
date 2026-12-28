@@ -87,6 +87,11 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
   things are in the map and reads only those lines, instead of searching whole files. It can read those
   folders without asking. Run `graphify update .` again after code changes. Set `UMBRA_GRAPHIFY` to the
   full path of graphify if it isn't on `PATH`.
+- Threads: the first chat in the list, **Main chat**, is meant to stay open for good. For bigger jobs
+  Claude starts a thread there with one of the agent types in `voice_server\agents.py`: a coder (Opus), a
+  researcher (Haiku, moving to Opus when needed, and unable to change anything) or a PC helper (Haiku).
+  Tap a thread to read it, write to it, stop it or allow what it asks for; it waits an hour for an answer.
+  Its result appears in the main chat. Up to 3 threads run at once (`UMBRA_MAX_THREADS`) and the rest wait.
 - Settings (environment variables): `UMBRA_DIR`, `UMBRA_FOLDERS` (more folders it may read,
   separated by `;`), `UMBRA_MONTHLY_LIMIT_USD` (default 90), `UMBRA_TURN_LIMIT_USD` (default 5 per message).
 - Umbra's spending figure is its own estimate. The Claude Console shows the real one.
