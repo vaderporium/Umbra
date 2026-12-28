@@ -170,7 +170,7 @@
             fetch(`${ollamaHost}/api/tags`).then(r => r.ok ? r.json() : Promise.reject()).then(d => d.models || []).catch(() => null)
         ]);
         const options = [], notices = [];
-        if (claude.ready) options.push(["claude:quick", "Claude: quick (Haiku)"], ["claude:work", "Claude: work (Opus)"]);
+        if (claude.ready) options.push(["claude:auto", "Claude: automatic"], ["claude:quick", "Claude: quick (Haiku)"], ["claude:work", "Claude: work (Opus)"]);
         else notices.push("Claude is off: " + claude.problem);
         if (ollama) ollama.forEach(m => options.push([m.name, "Private: " + m.name]));
         else notices.push(`Could not reach Ollama at ${ollamaHost}. Check CORS (OLLAMA_ORIGINS) and host URL.`);
@@ -178,7 +178,7 @@
         const has = v => options.some(o => o[0] === v);
         const saved = localStorage.getItem("umbra_model");
         modelSelect.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
-        modelSelect.value = has(saved) ? saved : claude.ready ? "claude:quick" : has(CONFIG.DEFAULT_MODEL) ? CONFIG.DEFAULT_MODEL : options[0][0];
+        modelSelect.value = has(saved) ? saved : claude.ready ? "claude:auto" : has(CONFIG.DEFAULT_MODEL) ? CONFIG.DEFAULT_MODEL : options[0][0];
         showSpent(claude);
         usingClaude = null;
         await modelChanged();
@@ -309,7 +309,7 @@
                     reply.textContent += e.text;
                     chatLog.scrollTop = chatLog.scrollHeight;
                 }
-                else if (e.type === "tool") { reply = null; appendMessage("tool", e.text); }
+                else if (e.type === "tool" || e.type === "model") { reply = null; appendMessage("tool", e.text); }
                 else if (e.type === "approval") { reply = null; appendApproval(e); }
                 else if (e.type === "approval_done") {
                     const card = chatLog.querySelector(`[data-approval="${e.id}"]`);

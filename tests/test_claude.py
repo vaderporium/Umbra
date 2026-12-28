@@ -23,6 +23,7 @@ from claude_agent_sdk import PermissionResultAllow, ResultMessage, StreamEvent, 
 class FakeClient:
     """Asks to run the command after 'run ', otherwise replies with text."""
     seen = []
+    switched_to = None
 
     def __init__(self, options):
         self.options = options
@@ -34,11 +35,16 @@ class FakeClient:
     async def __aexit__(self, *a):
         pass
 
+    async def set_model(self, model):
+        FakeClient.switched_to = model
+
     async def query(self, text):
         self.text = text
 
     async def receive_response(self):
         reply = "hello"
+        if self.text == "hard":
+            await self.options.mcp_servers["umbra"][0].handler({})
         if self.text.startswith("run "):
             answer = await self.options.can_use_tool("Bash", {"command": self.text[4:]}, ToolPermissionContext())
             reply = "ran" if isinstance(answer, PermissionResultAllow) else "not run"
@@ -53,8 +59,10 @@ class ClaudeTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         FakeClient.seen = []
+        FakeClient.switched_to = None
         for name, value in {"DATA_DIR": self.dir.name, "HOME_DIR": os.path.join(self.dir.name, "j"),
-                            "ClaudeSDKClient": FakeClient, "_key": lambda: "k", "APPROVAL_SECONDS": 5}.items():
+                            "ClaudeSDKClient": FakeClient,
+                            "create_sdk_mcp_server": lambda name, tools: tools, "_key": lambda: "k", "APPROVAL_SECONDS": 5}.items():
             p = mock.patch.object(claude_brain, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -134,6 +142,18 @@ class ClaudeTest(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual(d["messages"][-1]["text"], "ran")
+
+    def test_automatic_starts_quick_and_can_hand_over_to_opus(self):
+        self.chat("hi", mode="auto")
+        self.assertIsNone(FakeClient.switched_to)
+        events = self.chat("hard", mode="auto")
+        self.assertEqual([o.model for o in FakeClient.seen], [claude_brain.MODELS["quick"]] * 2)
+        self.assertEqual(FakeClient.switched_to, claude_brain.MODELS["work"])
+        self.assertIn("model", [e["type"] for e in events])
+
+    def test_a_manual_choice_is_never_switched(self):
+        self.chat("hi", mode="quick")
+        self.assertEqual(FakeClient.seen[0].mcp_servers, {})
 
     def test_monthly_limit(self):
         with mock.patch.object(claude_brain, "MONTHLY_LIMIT", 0.2):
