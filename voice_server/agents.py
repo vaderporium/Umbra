@@ -16,7 +16,10 @@ AGENTS = {
         "label": "Researcher", "mode": "auto", "tools": READ_ONLY,
         "for": "finding things out on the web or in files, and comparing options",
         "prompt": "You are the researcher. Check claims against more than one source when it matters, give the links "
-                  "you used, and say what you could not confirm."},
+                  "you used, and say what you could not confirm. Search results often answer a question without opening "
+                  "the page. Stop looking once you can answer.",
+        "auto": "\nYou are the quick, cheap model: do the searching and reading yourself. Call use_opus only at the end, "
+                "and only if weighing what you found is hard."},
     "pc": {
         "label": "PC helper", "mode": "quick", "tools": None,
         "for": "looking after devan-server: files, programs, settings, disk space, checks",
@@ -26,13 +29,17 @@ AGENTS = {
 
 MAIN_PROMPT = """
 This is the main chat, which the user keeps open for good. Answer small things here yourself. For a job that takes
-many steps, or that can run while the user does something else, use start_thread and tell the user in one line.
-Give the thread everything it needs, because it cannot see this chat. Don't split a small job over several threads:
-every thread costs tokens. Thread results reach the user by themselves, so don't repeat them."""
+many steps, or that can run while the user does something else, or that the user wants someone else to do, use
+start_thread and tell the user in one line. Starting a thread doesn't need the stronger model. The thread cannot
+see this chat, so give it what the user wants and the facts it needs, in a few sentences. Don't split a small job
+over several threads: every thread costs tokens. Thread results reach the user by themselves, so don't repeat them."""
 
 THREAD_PROMPT = """
 You are working in a thread that main Umbra started; the user can open it and write to you. Your last message is
 sent to the main chat, so start it with the result and keep it short."""
+
+WRAP_UP = """You have reached this job's cost limit and can't use tools any more. Write up what you found so far for the
+user, starting with the result, and say what is still unchecked."""
 
 START_SCHEMA = {
     "type": "object",

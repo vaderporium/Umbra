@@ -317,14 +317,16 @@
         const text = document.createElement("div");
         text.className = "approval-text";
         text.textContent = a.text;
-        const buttons = [["Allow", true, "btn-primary"], ["Refuse", false, "btn-secondary"]].map(([label, allow, cls]) => {
+        const choices = [["Allow", true, "btn-primary"], ["Refuse", false, "btn-secondary"]];
+        if (a.web) choices.splice(1, 0, ["Allow all web pages for this job", true, "btn-secondary", true]);
+        const buttons = choices.map(([label, allow, cls, all_web]) => {
             const b = document.createElement("button");
             b.textContent = label;
             b.className = cls;
             b.addEventListener("click", async () => {
                 buttons.forEach(x => { x.disabled = true; });
                 try {
-                    await authCall("/claude/approve", "POST", { id: a.id, allow }, sessionToken);
+                    await authCall("/claude/approve", "POST", { id: a.id, allow, all_web }, sessionToken);
                 } catch (e) {
                     appendSystemMessage(e.message);
                     if (e.status !== 410) buttons.forEach(x => { x.disabled = false; });
