@@ -25,6 +25,7 @@ class FakeClient:
     """Asks to run the command after 'run ', otherwise replies with text."""
     seen = []
     asked = []
+    total = 0.25
     switched_to = None
 
     def __init__(self, options):
@@ -60,7 +61,7 @@ class FakeClient:
         yield StreamEvent(uuid="u", session_id="s1",
                           event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": reply}})
         yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
-                            session_id="s1", total_cost_usd=0.25)
+                            session_id="s1", total_cost_usd=FakeClient.total)
 
 
 class ClaudeTest(unittest.TestCase):
@@ -120,7 +121,8 @@ class ClaudeTest(unittest.TestCase):
         first = self.chat("hi")
         self.assertEqual((self.said(first), first[-1]["spent"]), ("hello", 0.25))
         id_ = first[0]["conversation"]
-        self.chat("again", conversation=id_)
+        with mock.patch.object(FakeClient, "total", 0.4):      # the SDK's figure covers the whole conversation
+            self.assertEqual(self.chat("again", conversation=id_)[-1]["spent"], 0.4)
         self.assertEqual([o.resume for o in FakeClient.seen], [None, "s1"])
         d = self.call("GET", "/claude/conversations/" + id_)[1]
         self.assertEqual([m["text"] for m in d["messages"]], ["hi", "hello", "again", "hello"])
