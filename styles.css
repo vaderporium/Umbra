@@ -478,3 +478,29 @@ select:focus, input[type="text"]:focus {
     font-size: 0.85rem;
     background: #0a0c10;
 }
+
+/* Claude chat */
+.claude-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.claude-bar select { flex: 1; min-width: 0; }
+.claude-spent { font-size: 0.72rem; color: var(--text-muted); }
+
+.msg { white-space: pre-wrap; overflow-wrap: anywhere; flex-shrink: 0; }
+.manual-input-bar input { min-width: 0; }
+.manual-input-bar button { width: auto; flex-shrink: 0; }
+.msg.tool { font-size: 0.78rem; color: var(--text-muted); max-height: 7rem; overflow-y: auto; }
+.msg.error { color: var(--status-error); }
+.msg.approval { border: 1px solid var(--accent-gold); border-radius: 8px; padding: 0.7rem; }
+.msg.approval button { width: auto; padding: 0.55rem 1.1rem; font-size: 0.9rem; margin: 0.6rem 0.5rem 0 0; display: inline-block; }
+
+.approval-text {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 0.8rem;
+    max-height: 16rem;
+    overflow-y: auto;
+    margin-top: 0.4rem;
+}

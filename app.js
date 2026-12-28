@@ -19,6 +19,11 @@
     const ollamaHostInput = document.getElementById("ollama-host-input");
     const saveHostBtn = document.getElementById("save-host-btn");
     const modelSelect = document.getElementById("model-select");
+    const claudeBar = document.getElementById("claude-bar");
+    const claudeSpent = document.getElementById("claude-spent");
+    const conversationSelect = document.getElementById("conversation-select");
+    const newChatBtn = document.getElementById("new-chat-btn");
+    const stopBtn = document.getElementById("stop-btn");
     const termLog = document.getElementById("term-log");
     const termForm = document.getElementById("term-form");
     const termInput = document.getElementById("term-input");
@@ -37,6 +42,9 @@
     let ollamaHost = (savedHost || CONFIG.OLLAMA_HOST).replace(/\/api\/.*$/, "").replace(/\/+$/, "");
     const CONSOLE_HOST = (CONFIG.CONSOLE_HOST || "").replace(/\/+$/, "");
     let sessionToken = null;
+    let usingClaude = null;             // null until the models are loaded
+    let conversationId = localStorage.getItem("umbra_conversation");
+    let spendLimit = 0;
 
     // --- 1. Sign-in (GitHub device flow, run by the host server; see voice_server/umbra_auth.py) ---
     function saveSession(token) {
@@ -64,7 +72,7 @@
         loginModal.classList.add("hidden");
         appInterface.classList.remove("hidden");
         ollamaHostInput.value = ollamaHost;
-        fetchOllamaModels();
+        loadModels();
         termPrint("Type a command and press Enter.", "dim");
     }
 
@@ -155,33 +163,189 @@
         showLogin();
     }
 
-    // --- 2. Ollama Integration ---
-    async function fetchOllamaModels() {
+    // --- 2. Models: Claude through the host server, Ollama directly ---
+    async function loadModels() {
+        const [claude, ollama] = await Promise.all([
+            authCall("/claude/status", "GET", null, sessionToken).catch(e => ({ problem: e.message })),
+            fetch(`${ollamaHost}/api/tags`).then(r => r.ok ? r.json() : Promise.reject()).then(d => d.models || []).catch(() => null)
+        ]);
+        const options = [], notices = [];
+        if (claude.ready) options.push(["claude:quick", "Claude: quick (Haiku)"], ["claude:work", "Claude: work (Opus)"]);
+        else notices.push("Claude is off: " + claude.problem);
+        if (ollama) ollama.forEach(m => options.push([m.name, "Private: " + m.name]));
+        else notices.push(`Could not reach Ollama at ${ollamaHost}. Check CORS (OLLAMA_ORIGINS) and host URL.`);
+        if (!options.length) { notices.forEach(appendSystemMessage); return; }
+        const has = v => options.some(o => o[0] === v);
+        const saved = localStorage.getItem("umbra_model");
+        modelSelect.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+        modelSelect.value = has(saved) ? saved : claude.ready ? "claude:quick" : has(CONFIG.DEFAULT_MODEL) ? CONFIG.DEFAULT_MODEL : options[0][0];
+        showSpent(claude);
+        usingClaude = null;
+        await modelChanged();
+        notices.forEach(appendSystemMessage);
+    }
+
+    function showSpent(d) {
+        if (d.limit) spendLimit = d.limit;
+        if (d.spent != null && spendLimit) claudeSpent.textContent = `$${d.spent.toFixed(2)} of $${spendLimit} this month`;
+    }
+
+    // Private chats and Claude chats never share a history: switching sides starts a separate one.
+    async function modelChanged() {
+        const claude = modelSelect.value.startsWith("claude:");
+        if (claude === usingClaude) return;
+        usingClaude = claude;
+        claudeBar.classList.toggle("hidden", !claude);
+        conversationHistory = [];
+        chatLog.replaceChildren();
+        if (!claude) {
+            appendSystemMessage("Private: this chat stays on your own PC and is not saved.");
+            return;
+        }
+        await listConversations();
+        if (conversationId) await openConversation(conversationId);
+    }
+
+    // --- 3. Claude (host server's /claude/*; see voice_server/claude_brain.py) ---
+    function setConversation(id) {
+        conversationId = id;
+        if (id) localStorage.setItem("umbra_conversation", id);
+        else localStorage.removeItem("umbra_conversation");
+        conversationSelect.value = id || "";
+    }
+
+    async function listConversations() {
         try {
-            const res = await fetch(`${ollamaHost}/api/tags`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            if (data.models && data.models.length > 0) {
-                const saved = localStorage.getItem("umbra_model");
-                const wanted = data.models.some(m => m.name === saved) ? saved : CONFIG.DEFAULT_MODEL;
-                modelSelect.innerHTML = "";
-                data.models.forEach(m => {
-                    const opt = document.createElement("option");
-                    opt.value = m.name;
-                    opt.textContent = m.name;
-                    if (m.name === wanted) opt.selected = true;
-                    modelSelect.appendChild(opt);
-                });
-                appendSystemMessage(`Connected to Ollama (${data.models.length} models available).`);
+            const d = await authCall("/claude/conversations", "GET", null, sessionToken);
+            conversationSelect.replaceChildren(new Option("New chat", ""), ...d.conversations.map(c => new Option(c.title, c.id)));
+            conversationSelect.value = conversationId || "";
+        } catch (_) { /* the list is a convenience; chatting reports its own errors */ }
+    }
+
+    function setBusy(busy) {
+        isProcessing = busy;
+        stopBtn.classList.toggle("hidden", !(busy && usingClaude));
+        modelSelect.disabled = conversationSelect.disabled = newChatBtn.disabled = busy;
+    }
+
+    function appendApproval(a) {
+        const card = appendMessage("approval", "");
+        card.dataset.approval = a.id;
+        const text = document.createElement("div");
+        text.className = "approval-text";
+        text.textContent = a.text;
+        const buttons = [["Allow", true, "btn-primary"], ["Refuse", false, "btn-secondary"]].map(([label, allow, cls]) => {
+            const b = document.createElement("button");
+            b.textContent = label;
+            b.className = cls;
+            b.addEventListener("click", async () => {
+                buttons.forEach(x => { x.disabled = true; });
+                try {
+                    await authCall("/claude/approve", "POST", { id: a.id, allow }, sessionToken);
+                } catch (e) {
+                    appendSystemMessage(e.message);
+                    if (e.status !== 410) buttons.forEach(x => { x.disabled = false; });
+                }
+            });
+            return b;
+        });
+        card.append("Claude asks to:", text, ...buttons);
+        chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    // Draw a saved conversation, and keep drawing it while Claude is still working on it.
+    async function openConversation(id) {
+        setConversation(id);
+        setBusy(true);
+        let last = "";
+        try {
+            for (;;) {
+                let d;
+                try {
+                    d = await authCall("/claude/conversations/" + id, "GET", null, sessionToken);
+                } catch (e) {
+                    if (e.status === 404) { setConversation(null); chatLog.replaceChildren(); return; }
+                    if (e.status) throw e;
+                    await sleep(3000);          // connection dropped: Claude carries on, so try again
+                    continue;
+                }
+                const now = JSON.stringify(d);
+                if (now !== last) {
+                    last = now;
+                    chatLog.replaceChildren();
+                    d.messages.forEach(m => appendMessage(m.role, m.text));
+                    d.approvals.forEach(appendApproval);
+                }
+                if (!d.running) return;
+                await sleep(2000);
             }
-        } catch (err) {
-            appendSystemMessage(`Could not reach Ollama at ${ollamaHost}. Check CORS (OLLAMA_ORIGINS) and host URL.`);
+        } catch (e) {
+            appendMessage("error", e.message);
+        } finally {
+            setBusy(false);
         }
     }
 
+    async function sendToClaude(text) {
+        if (!text.trim() || isProcessing) return;
+        setBusy(true);
+        appendMessage("user", text);
+        let started = false, finished = false, reply = null;
+        try {
+            const res = await fetch(`${CONSOLE_HOST}/claude/chat`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": "Bearer " + sessionToken },
+                body: JSON.stringify({ text, mode: modelSelect.value.slice(7), conversation: conversationId || undefined })
+            });
+            if (!res.ok) {
+                const d = await res.json().catch(() => ({}));
+                if (res.status === 401) { clearSession(); sessionToken = null; showLogin(); }
+                throw new Error(d.error || "HTTP " + res.status);
+            }
+            await readJsonLines(res, e => {
+                if (e.type === "start") { started = true; setConversation(e.conversation); }
+                else if (e.type === "text") {
+                    if (!reply) reply = appendMessage("assistant", "");
+                    reply.textContent += e.text;
+                    chatLog.scrollTop = chatLog.scrollHeight;
+                }
+                else if (e.type === "tool") { reply = null; appendMessage("tool", e.text); }
+                else if (e.type === "approval") { reply = null; appendApproval(e); }
+                else if (e.type === "approval_done") {
+                    const card = chatLog.querySelector(`[data-approval="${e.id}"]`);
+                    if (card) card.replaceChildren(e.text);
+                }
+                else if (e.type === "error") appendMessage("error", e.text);
+                else if (e.type === "done") { finished = true; showSpent(e); }
+            });
+        } catch (e) {
+            if (!started) appendMessage("error", e.message);
+        } finally {
+            setBusy(false);
+        }
+        if (started && !finished) await openConversation(conversationId);   // stream lost, Claude still working
+        if (started) await listConversations();
+    }
+
+    // One JSON object per line, but a network chunk can end mid-line: keep the rest for the next one.
+    async function readJsonLines(response, onObject) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = "";
+        for (;;) {
+            const { done, value } = await reader.read();
+            pending += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+            const lines = pending.split("\n");
+            pending = lines.pop();
+            for (const line of lines) if (line.trim()) onObject(JSON.parse(line));
+            if (done) return;
+        }
+    }
+
+    // --- 4. Ollama (private) ---
     async function sendToOllama(userText) {
         if (!userText.trim() || isProcessing) return;
-        isProcessing = true;
+        setBusy(true);
         appendMessage("user", userText);
         conversationHistory.push({ role: "user", content: userText });
 
@@ -201,39 +365,25 @@
 
             if (!response.ok) throw new Error(`Ollama API error: ${response.status}`);
 
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
             assistantMsgEl.textContent = "";
-
-            // One JSON object per line, but a network chunk can end mid-line: keep the rest for the next one.
-            let pending = "";
-            while (true) {
-                const { done, value } = await reader.read();
-                pending += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
-                const lines = pending.split("\n");
-                pending = lines.pop();
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-                    const parsed = JSON.parse(line);
-                    if (parsed.error) throw new Error(parsed.error);
-                    if (parsed.message && parsed.message.content) {
-                        fullReply += parsed.message.content;
-                        assistantMsgEl.textContent = fullReply;
-                        chatLog.scrollTop = chatLog.scrollHeight;
-                    }
+            await readJsonLines(response, parsed => {
+                if (parsed.error) throw new Error(parsed.error);
+                if (parsed.message && parsed.message.content) {
+                    fullReply += parsed.message.content;
+                    assistantMsgEl.textContent = fullReply;
+                    chatLog.scrollTop = chatLog.scrollHeight;
                 }
-                if (done) break;
-            }
+            });
 
             conversationHistory.push({ role: "assistant", content: fullReply });
         } catch (err) {
             assistantMsgEl.textContent = `Error: ${err.message}`;
         } finally {
-            isProcessing = false;
+            setBusy(false);
         }
     }
 
-    // --- 3. Remote console (authenticated /exec on the host server) ---
+    // --- 5. Remote console (authenticated /exec on the host server) ---
     function termPrint(text, cls) {
         if (!termLog) return;
         const div = document.createElement("div");
@@ -576,7 +726,18 @@
     // --- Event Listeners ---
     githubLoginBtn.addEventListener("click", startDeviceFlow);
     logoutBtn.addEventListener("click", logout);
-    modelSelect.addEventListener("change", () => localStorage.setItem("umbra_model", modelSelect.value));
+    modelSelect.addEventListener("change", () => {
+        localStorage.setItem("umbra_model", modelSelect.value);
+        modelChanged();
+    });
+    newChatBtn.addEventListener("click", () => { setConversation(null); chatLog.replaceChildren(); });
+    conversationSelect.addEventListener("change", () => {
+        if (conversationSelect.value) openConversation(conversationSelect.value);
+        else { setConversation(null); chatLog.replaceChildren(); }
+    });
+    stopBtn.addEventListener("click", () => {
+        authCall("/claude/stop", "POST", { conversation: conversationId }, sessionToken).catch(e => appendSystemMessage(e.message));
+    });
 
     saveHostBtn.addEventListener("click", () => {
         const newHost = ollamaHostInput.value.trim().replace(/\/api\/.*$/, "").replace(/\/+$/, "");
@@ -584,15 +745,17 @@
             ollamaHost = newHost;
             localStorage.setItem("umbra_ollama_host", ollamaHost);
             appendSystemMessage(`Updated Ollama host to ${ollamaHost}`);
-            fetchOllamaModels();
+            loadModels();
         }
     });
 
     manualForm.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (isProcessing) return;       // keep what was typed until Claude or Ollama is done
         const text = manualInput.value;
         manualInput.value = "";
-        sendToOllama(text);
+        if (usingClaude) sendToClaude(text);
+        else sendToOllama(text);
     });
 
     if (termForm) {
