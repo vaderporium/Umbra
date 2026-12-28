@@ -96,8 +96,20 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
   separated by `;`), `UMBRA_MONTHLY_LIMIT_USD` (default 90), `UMBRA_TURN_LIMIT_USD` (default 5 per message).
 - Umbra's spending figure is its own estimate. The Claude Console shows the real one.
 
+### 6. Calls
+Tap **Call** next to Send to talk with Umbra out loud, in the main chat. Interrupt it by talking.
+
+- 30 seconds after the last words, or when you say "goodbye", Umbra goes on standby. Say "hey Umbra" to go on.
+- Speech is turned into text on the host PC (Parakeet, through sherpa-onnx) and nothing said on standby is kept
+  or sent on. What you say to Umbra goes to Claude as text.
+- The voice also comes from the host PC (Pocket TTS). It copies the short recording in `UMBRA_VOICE`.
+- `start_console.bat` downloads the models once, about 580 MB, into `%LOCALAPPDATA%\Umbra\voice`.
+- Approving a command or a change still takes a tap on the screen.
+- An iPhone only lets a page listen while the page is open and the screen is on. A shortcut that opens
+  `https://umbra.vaderporium.com/#call` starts a call right away.
+
 ## Deploy to the subdomain
-Push `index.html`, `styles.css`, `app.js`, `app.config.js`, `app.config.example.js`,
+Push `index.html`, `styles.css`, `app.js`, `call.js`, `app.config.js`, `app.config.example.js`,
 `callback/`, `.gitignore`, and `README.md` to the public GitHub repository serving the subdomain.
 
 ## Tests

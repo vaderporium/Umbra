@@ -5,6 +5,7 @@
     POST /exec         -> run a shell command (needs a signed-in session, see console_server)
     /auth/*            -> sign-in with GitHub (see umbra_auth)
     /claude/*          -> chat with Claude (needs a signed-in session, see claude_brain)
+    /voice/*           -> hearing and speaking (needs a signed-in session, see voice)
     GET  /exec/health  -> console status
     GET  /health       -> {"ok": true, ...}
 
@@ -15,7 +16,7 @@ import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import gpu_stats, sys_stats
-import claude_brain, console_server, umbra_auth
+import claude_brain, console_server, umbra_auth, voice
 
 PORT = int(os.environ.get("FINCH_PORT", "5055"))
 ALLOWED_ORIGINS = {"https://umbra.vaderporium.com", "http://localhost", "http://127.0.0.1"}
@@ -64,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = self.path.rstrip("/")
-        if umbra_auth.handle(self, "POST", p) or claude_brain.handle(self, "POST", p):
+        if umbra_auth.handle(self, "POST", p) or claude_brain.handle(self, "POST", p) or voice.handle(self, p):
             return
         if p == "/exec":
             console_server.handle_exec(self)

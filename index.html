@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UMBRA // Vaderporium Console</title>
-    <link rel="stylesheet" href="styles.css?v=14">
+    <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
 
@@ -119,14 +119,21 @@
             <div class="msg system">Session authenticated. Type below to chat.</div>
         </section>
 
+        <div id="call-bar" class="call-bar hidden" role="status">
+            <span id="call-state"></span>
+            <button id="hang-up-btn" type="button" class="btn-secondary">Hang up</button>
+        </div>
+
         <form id="manual-form" class="manual-input-bar">
             <input type="text" id="manual-input" placeholder="Type a message..." autocomplete="off">
             <button id="stop-btn" type="button" class="btn-secondary hidden">Stop</button>
+            <button id="call-btn" type="button" class="btn-secondary" title="Talk with Umbra out loud">Call</button>
             <button type="submit" class="btn-primary">Send</button>
         </form>
     </main>
 
-    <script src="app.config.js?v=14"></script>
-    <script src="app.js?v=14"></script>
+    <script src="app.config.js?v=15"></script>
+    <script src="call.js?v=15"></script>
+    <script src="app.js?v=15"></script>
 </body>
 </html>
