@@ -488,13 +488,31 @@ select:focus, input[type="text"]:focus {
     gap: 0.5rem;
 }
 
-.claude-bar select { flex: 1; min-width: 0; }
+.claude-bar { flex-wrap: wrap; }
+.claude-bar select { flex: 1; min-width: 11rem; }
+.thread-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.thread-chip {
+    width: auto;
+    max-width: 100%;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8rem;
+    text-align: left;
+    color: var(--text-muted);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    cursor: pointer;
+}
+.thread-chip.running { color: var(--text-primary); }
+.thread-chip.asks { color: var(--accent-gold); border-color: var(--accent-gold); }
+.thread-chip.open { background: var(--bg-panel); }
 .claude-spent { font-size: 0.72rem; color: var(--text-muted); }
 
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; flex-shrink: 0; }
 .manual-input-bar input { min-width: 0; }
 .manual-input-bar button { width: auto; flex-shrink: 0; }
 .msg.tool { font-size: 0.78rem; color: var(--text-muted); max-height: 7rem; overflow-y: auto; }
+.msg.thread { align-self: flex-start; background: var(--bg-panel); border-left: 3px solid var(--accent-gold); }
 .msg.error { color: var(--status-error); }
 .msg.approval { border: 1px solid var(--accent-gold); border-radius: 8px; padding: 0.7rem; }
 .msg.approval button { width: auto; padding: 0.55rem 1.1rem; font-size: 0.9rem; margin: 0.6rem 0.5rem 0 0; display: inline-block; }

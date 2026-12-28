@@ -20,6 +20,7 @@
     const saveHostBtn = document.getElementById("save-host-btn");
     const modelSelect = document.getElementById("model-select");
     const claudeBar = document.getElementById("claude-bar");
+    const threadList = document.getElementById("thread-list");
     const claudeSpent = document.getElementById("claude-spent");
     const conversationSelect = document.getElementById("conversation-select");
     const newChatBtn = document.getElementById("new-chat-btn");
@@ -43,7 +44,10 @@
     const CONSOLE_HOST = (CONFIG.CONSOLE_HOST || "").replace(/\/+$/, "");
     let sessionToken = null;
     let usingClaude = null;             // null until the models are loaded
-    let conversationId = localStorage.getItem("umbra_conversation");
+    const MAIN_CHAT = "main";           // the lasting conversation, from which Claude starts threads
+    let conversationId = localStorage.getItem("umbra_chat") || MAIN_CHAT;
+    let threads = [];
+    let mainSeen = null;                // newest message id in the main chat when it was last drawn
     let spendLimit = 0;
 
     // --- 1. Sign-in (GitHub device flow, run by the host server; see voice_server/umbra_auth.py) ---
@@ -214,7 +218,9 @@
         const claude = modelSelect.value.startsWith("claude:");
         if (claude === usingClaude) return;
         usingClaude = claude;
+        if (followed) stopFollowing();
         claudeBar.classList.toggle("hidden", !claude);
+        drawThreads();
         conversationHistory = [];
         chatLog.replaceChildren();
         if (!claude) {
@@ -223,28 +229,86 @@
         }
         await listConversations();
         if (conversationId) await openConversation(conversationId);
+        watchThreads();
     }
 
     // --- 3. Claude (host server's /claude/*; see voice_server/claude_brain.py) ---
     function setConversation(id) {
         conversationId = id;
-        if (id) localStorage.setItem("umbra_conversation", id);
-        else localStorage.removeItem("umbra_conversation");
-        conversationSelect.value = id || "";
+        if (id) localStorage.setItem("umbra_chat", id);
+        else localStorage.removeItem("umbra_chat");
+        showConversation();
+        drawThreads();
     }
 
     async function listConversations() {
         try {
             const d = await authCall("/claude/conversations", "GET", null, sessionToken);
             conversationSelect.replaceChildren(new Option("New chat", ""), ...d.conversations.map(c => new Option(c.title, c.id)));
-            conversationSelect.value = conversationId || "";
+            showConversation();
         } catch (_) { /* the list is a convenience; chatting reports its own errors */ }
     }
+
+    // Threads are not in the list of chats, so the open one gets an entry of its own.
+    function showConversation() {
+        conversationSelect.querySelector("[data-thread]")?.remove();
+        const thread = threads.find(t => t.id === conversationId);
+        if (thread) {
+            const option = new Option("Thread: " + thread.title, thread.id);
+            option.dataset.thread = "";
+            conversationSelect.append(option);
+        }
+        conversationSelect.value = conversationId || "";
+    }
+
+    const THREAD_STATES = { waiting: "waiting", running: "working", done: "done", stopped: "stopped" };
+
+    function drawThreads() {
+        const shown = threads.filter((t, i) => i < 4 || t.state === "running" || t.state === "waiting" || t.id === conversationId);
+        const chips = shown.map(t => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "thread-chip " + (t.approvals ? "asks" : t.state) + (t.id === conversationId ? " open" : "");
+            b.textContent = `${t.label}: ${t.title} (${t.approvals ? "needs your answer" : THREAD_STATES[t.state] || t.state})`;
+            b.addEventListener("click", () => { if (!isProcessing || followed) openConversation(t.id); });
+            return b;
+        });
+        if (chips.length && conversationId !== MAIN_CHAT) {
+            const back = document.createElement("button");
+            back.type = "button";
+            back.className = "thread-chip";
+            back.textContent = "Back to main chat";
+            back.addEventListener("click", () => { if (!isProcessing || followed) openConversation(MAIN_CHAT); });
+            chips.unshift(back);
+        }
+        threadList.replaceChildren(...chips);
+        threadList.classList.toggle("hidden", !(usingClaude && chips.length));
+    }
+
+    // Threads work in the background, and their results can add to the main chat at any time.
+    let threadTimer = 0;
+    async function watchThreads() {
+        clearTimeout(threadTimer);
+        if (sessionToken && usingClaude && !document.hidden) {
+            try {
+                const d = await authCall("/claude/threads", "GET", null, sessionToken);
+                threads = d.threads;
+                drawThreads();
+                const open = threads.find(t => t.id === conversationId);
+                if (!isProcessing && (conversationId === MAIN_CHAT ? d.main !== mainSeen : open && open.state === "running")) {
+                    openConversation(conversationId);
+                }
+            } catch (_) { /* offline: the panels above say so */ }
+        }
+        const active = threads.some(t => t.state === "running" || t.state === "waiting");
+        threadTimer = setTimeout(watchThreads, active ? 3000 : 15000);
+    }
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) watchThreads(); });
 
     function setBusy(busy) {
         isProcessing = busy;
         stopBtn.classList.toggle("hidden", !(busy && usingClaude));
-        modelSelect.disabled = conversationSelect.disabled = newChatBtn.disabled = busy;
+        modelSelect.disabled = conversationSelect.disabled = newChatBtn.disabled = busy && !followed;
     }
 
     function appendApproval(a) {
@@ -273,12 +337,20 @@
     }
 
     // Draw a saved conversation, and keep drawing it while Claude is still working on it.
+    let followed = null;                // the conversation being drawn; opening another one replaces it
+    function stopFollowing() {
+        followed = null;
+        setBusy(false);
+    }
+
     async function openConversation(id) {
+        const mine = followed = {};
         setConversation(id);
         setBusy(true);
         let last = "";
         try {
             for (;;) {
+                if (followed !== mine) return;
                 let d;
                 try {
                     d = await authCall("/claude/conversations/" + id, "GET", null, sessionToken);
@@ -288,9 +360,11 @@
                     await sleep(3000);          // connection dropped: Claude carries on, so try again
                     continue;
                 }
+                if (followed !== mine) return;
                 const now = JSON.stringify(d);
                 if (now !== last) {
                     last = now;
+                    if (id === MAIN_CHAT) mainSeen = d.last;
                     chatLog.replaceChildren();
                     d.messages.forEach(m => appendMessage(m.role, m.text));
                     d.approvals.forEach(appendApproval);
@@ -299,9 +373,9 @@
                 await sleep(2000);
             }
         } catch (e) {
-            appendMessage("error", e.message);
+            if (followed === mine) appendMessage("error", e.message);
         } finally {
-            setBusy(false);
+            if (followed === mine) stopFollowing();
         }
     }
 
@@ -343,7 +417,7 @@
             setBusy(false);
         }
         if (started && !finished) await openConversation(conversationId);   // stream lost, Claude still working
-        if (started) await listConversations();
+        if (started) { await listConversations(); mainSeen = null; watchThreads(); }
     }
 
     // One JSON object per line, but a network chunk can end mid-line: keep the rest for the next one.
@@ -751,10 +825,11 @@
         localStorage.setItem("umbra_model", modelSelect.value);
         modelChanged();
     });
-    newChatBtn.addEventListener("click", () => { setConversation(null); chatLog.replaceChildren(); });
+    const newChat = () => { if (followed) stopFollowing(); setConversation(null); chatLog.replaceChildren(); };
+    newChatBtn.addEventListener("click", newChat);
     conversationSelect.addEventListener("change", () => {
         if (conversationSelect.value) openConversation(conversationSelect.value);
-        else { setConversation(null); chatLog.replaceChildren(); }
+        else newChat();
     });
     stopBtn.addEventListener("click", () => {
         authCall("/claude/stop", "POST", { conversation: conversationId }, sessionToken).catch(e => appendSystemMessage(e.message));
