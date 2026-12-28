@@ -1,9 +1,16 @@
 @echo off
-rem Start the Umbra host server: GPU/CPU stats + authenticated remote console.
+rem Start the Umbra host server: GPU/CPU stats, remote console and Claude.
+rem Claude needs Python 3.10 or newer. Without it, everything else still works.
 rem Serves on 127.0.0.1:5055 and exposes it through tailscale serve on :8443.
 cd /d %~dp0
 echo Exposing 127.0.0.1:5055 through tailscale serve on :8443 ...
 tailscale serve --bg --https=8443 http://127.0.0.1:5055
-echo Starting the Umbra host server (GPU/CPU stats + console) ...
-python gpu_server.py
+echo Checking Claude's files (the first run takes a few minutes) ...
+if not exist .claude-venv\Scripts\python.exe python -m venv .claude-venv
+set PY=python
+if exist .claude-venv\Scripts\python.exe set PY=.claude-venv\Scripts\python.exe
+%PY% -m pip install -q --disable-pip-version-check -r requirements.txt
+if errorlevel 1 echo Claude could not be installed. Umbra starts without it.
+echo Starting the Umbra host server (GPU/CPU stats, console, Claude) ...
+%PY% gpu_server.py
 pause

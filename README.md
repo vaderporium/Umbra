@@ -1,7 +1,7 @@
-# UMBRA - Ollama Chat + Remote Host Console (`umbra.vaderporium.com`)
+# UMBRA - Claude and Ollama Chat + Remote Host Console (`umbra.vaderporium.com`)
 
 A client-side web app built for **Vaderporium** (`#12141a` / `#c9a35c`) that connects to a
-local or hosted **Ollama** instance for chat, shows the host PC's **GPU/CPU** status live,
+local or hosted **Ollama** instance for private chat, talks to **Claude** through the host PC, shows the host PC's **GPU/CPU** status live,
 and provides an authenticated **remote console** for running shell commands on the main host -
 all behind **GitHub OAuth**.
 
@@ -15,6 +15,7 @@ all behind **GitHub OAuth**.
 - `voice_server/gpu_server.py` - Host server: `GET /gpu`, `GET /system`, `POST /exec` (imports `console_server`).
 - `voice_server/console_server.py` - Authenticated remote-console module (`/exec`).
 - `voice_server/umbra_auth.py` - Sign-in: runs the GitHub device flow and issues Umbra session tokens.
+- `voice_server/claude_brain.py` - Claude chat: Agent SDK, approval taps, history and spending (`/claude/*`).
 - `voice_server/start_console.bat` - Starts the host server and exposes it via `tailscale serve` on `:8443`.
 
 > The old always-listening voice/TTS interface was removed. The Finch/Pocket voice servers
@@ -67,6 +68,21 @@ The console terminal in the site sends commands to `POST /exec` on the host serv
 - The console runs with the privileges of the user who started the server. Keep the
   allowlist tight and only expose it through the Tailscale host.
 
+### 5. Claude
+`start_console.bat` installs the Claude Agent SDK into `voice_server\.claude-venv` (Python 3.10+).
+
+1. Create an API key in the [Claude Console](https://platform.claude.com/).
+2. On the host PC, save it as the only line of `%LOCALAPPDATA%\Umbra\anthropic_key.txt`.
+   Never put it in this repository.
+3. Reload Umbra. **Claude: quick** uses Haiku, **Claude: work** uses Opus, **Private** uses Ollama.
+
+- Claude's own folder is `%USERPROFILE%\Jarvis`. It can read there and search the web without asking.
+  Commands, file changes, web pages and other folders wait for **Allow** in the chat, for up to 5 minutes.
+- Chats and spending are saved in `%LOCALAPPDATA%\Umbra\umbra.db`. Private chats are not saved.
+- Settings (environment variables): `UMBRA_JARVIS_DIR`, `UMBRA_JARVIS_FOLDERS` (more folders it may read,
+  separated by `;`), `UMBRA_MONTHLY_LIMIT_USD` (default 90), `UMBRA_TURN_LIMIT_USD` (default 5 per message).
+- Umbra's spending figure is its own estimate. The Claude Console shows the real one.
+
 ## Deploy to the subdomain
 Push `index.html`, `styles.css`, `app.js`, `app.config.js`, `app.config.example.js`,
 `callback/`, `.gitignore`, and `README.md` to the public GitHub repository serving the subdomain.
@@ -75,3 +91,4 @@ Push `index.html`, `styles.css`, `app.js`, `app.config.js`, `app.config.example.
 ```
 python -m unittest discover -s tests
 ```
+The Claude tests are skipped unless `voice_server/requirements.txt` is installed.

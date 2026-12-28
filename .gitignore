@@ -1,3 +1,5 @@
 voice_server/.pocket-venv/
+voice_server/.claude-venv/
+anthropic_key.txt
 voice_server/*.safetensors
 __pycache__/
