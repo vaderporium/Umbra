@@ -87,6 +87,21 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(self.post("/voice/say", b'{"text": "..."}')[0], 400)
         self.assertEqual(self.post("/voice/say", b"nonsense")[0], 400)
 
+    def test_the_lead_word_is_cut_off(self):
+        said = []
+
+        def generate(text, style):
+            said.append(text)
+            tone = lambda seconds, level: [level] * int(24000 * seconds)        # noqa: E731
+            lead = tone(.1, .5) + tone(.03, 0) + tone(.3, .5) + tone(.2, 0) if text.startswith("Okay. ") else []
+            return types.SimpleNamespace(samples=lead + tone(1, .25), sample_rate=24000)
+
+        with mock.patch.object(self.mouth, "generate", generate):
+            sound = self.post("/voice/say", b'{"text": "Hello"}')[1]
+        self.assertEqual(said, ["Okay. Hello"])
+        with wave.open(io.BytesIO(sound)) as w:
+            self.assertAlmostEqual(w.getnframes() / 24000, 1.03, places=2)      # the word and 30 ms before it
+
     def test_choosing_a_voice(self):
         level = lambda: round(self.mouth.style.reference_audio[0] * 4)      # noqa: E731
         first = json.loads(self.post("/voice/voices", b"")[1])
