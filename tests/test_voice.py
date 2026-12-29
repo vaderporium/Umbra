@@ -32,14 +32,23 @@ class Ears:
 
 class Mouth:
     def generate(self, text, style):
-        self.text = text
+        self.text, self.style = text, style
         return types.SimpleNamespace(samples=[0.0, 0.5, 2.0], sample_rate=24000)
 
 
 class VoiceTest(unittest.TestCase):
     def setUp(self):
         self.ears, self.mouth = Ears(), Mouth()
-        for target, name, value in ((voice, "_models", (self.ears, self.mouth, None)), (voice, "_problem", lambda: None),
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.ids = ["Gorm Kray", "Narrator"]
+        os.mkdir(os.path.join(folder.name, "voices"))
+        for level, id_ in enumerate(self.ids):          # a clip is recognised below by its loudness
+            with wave.open(os.path.join(folder.name, "voices", id_ + ".wav"), "wb") as w:
+                w.setparams((1, 2, 100, 0, "NONE", ""))
+                w.writeframes(int(8192 * (level + 1)).to_bytes(2, "little") * 3000)
+        for target, name, value in ((voice, "_models", (self.ears, self.mouth)), (voice, "_problem", lambda: None),
+                                    (voice, "_styles", {}), (voice, "FOLDER", folder.name),
                                     (voice, "_has_speech", lambda samples: bool(samples.any())),
                                     (voice.umbra_auth, "user_for", lambda t: "me" if t == "good" else None)):
             p = mock.patch.object(target, name, value)
@@ -77,6 +86,20 @@ class VoiceTest(unittest.TestCase):
             self.assertEqual(max(memoryview(w.readframes(3)).cast("h")), 29490)      # as loud as every other voice
         self.assertEqual(self.post("/voice/say", b'{"text": "..."}')[0], 400)
         self.assertEqual(self.post("/voice/say", b"nonsense")[0], 400)
+
+    def test_choosing_a_voice(self):
+        level = lambda: round(self.mouth.style.reference_audio[0] * 4)      # noqa: E731
+        first = json.loads(self.post("/voice/voices", b"")[1])
+        self.assertEqual((first["voices"], first["chosen"]), (self.ids, self.ids[0]))
+        self.post("/voice/say", json.dumps({"text": "hi", "voice": self.ids[1]}).encode())      # only trying it
+        self.assertEqual((level(), len(self.mouth.style.reference_audio)), (2, 2000))
+        self.post("/voice/say", b'{"text": "hi"}')
+        self.assertEqual(level(), 1)
+        self.assertEqual(json.loads(self.post("/voice/voices", json.dumps({"choose": self.ids[1]}).encode())[1])["chosen"], self.ids[1])
+        self.post("/voice/say", b'{"text": "hi"}')
+        self.assertEqual(level(), 2)
+        self.assertEqual(self.post("/voice/voices", b'{"choose": "../finch"}')[0], 400)
+        self.assertEqual(self.post("/voice/voices", b'{"choose": ["x"]}')[0], 400)
 
     def test_missing_files_are_reported(self):
         with tempfile.TemporaryDirectory() as empty, mock.patch.object(voice, "FOLDER", empty), \

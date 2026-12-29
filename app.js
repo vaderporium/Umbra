@@ -178,6 +178,7 @@
             authCall("/claude/status", "GET", null, sessionToken).catch(e => ({ problem: e.message })),
             fetch(`${ollamaHost}/api/tags`).then(r => r.ok ? r.json() : Promise.reject()).then(d => d.models || []).catch(() => null)
         ]);
+        loadVoices();
         const options = [], notices = [];
         if (claude.ready) options.push(...CLAUDE_MODELS);
         else notices.push("Claude is off: " + claude.problem);
@@ -453,22 +454,64 @@
         speaking: "Speaking", standby: 'On standby. Say "hey Umbra".'
     };
 
+    async function voicePost(path, body) {
+        const sound = body instanceof ArrayBuffer;
+        let res;
+        try {
+            res = await fetch(CONSOLE_HOST + path, {
+                method: "POST",
+                headers: { "Authorization": "Bearer " + sessionToken, "Content-Type": sound ? "application/octet-stream" : "application/json" },
+                body: sound ? body : JSON.stringify(body || {})
+            });
+        } catch (_) {
+            throw new Error("I can't reach devan-server.");
+        }
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "HTTP " + res.status);
+        return res;
+    }
+
+    // The voice menu. Choosing a voice changes it for every device.
+    const voiceSelect = document.getElementById("voice-select");
+    const voiceTryBtn = document.getElementById("voice-try-btn");
+
+    async function loadVoices() {
+        try {
+            const d = await (await voicePost("/voice/voices")).json();
+            voiceSelect.replaceChildren(...d.voices.map(name => new Option(name)));
+            voiceSelect.value = d.chosen || "";
+            document.getElementById("voice-bar").classList.toggle("hidden", !d.voices.length);
+        } catch (_) { /* no voice on this server: the Call button says why */ }
+    }
+
+    voiceSelect.addEventListener("change", () => {
+        voicePost("/voice/voices", { choose: voiceSelect.value }).catch(e => appendSystemMessage(e.message));
+    });
+
+    voiceTryBtn.addEventListener("click", async () => {
+        const output = new AudioContext();          // made during the tap, or an iPhone stays silent
+        voiceTryBtn.disabled = true;
+        voiceTryBtn.textContent = "Loading...";
+        try {
+            const sound = await voicePost("/voice/say", {
+                voice: voiceSelect.value,
+                text: "Good evening. You have three things left today, and honestly? The second one can wait!"
+            });
+            const source = output.createBufferSource();
+            source.buffer = await output.decodeAudioData(await sound.arrayBuffer());
+            source.connect(output.destination);
+            source.onended = () => output.close();
+            source.start();
+        } catch (e) {
+            output.close();
+            appendSystemMessage(e.message);
+        } finally {
+            voiceTryBtn.disabled = false;
+            voiceTryBtn.textContent = "Try";
+        }
+    });
+
     const call = createCall({
-        async post(path, body) {
-            const sound = body instanceof ArrayBuffer;
-            let res;
-            try {
-                res = await fetch(CONSOLE_HOST + path, {
-                    method: "POST",
-                    headers: { "Authorization": "Bearer " + sessionToken, "Content-Type": sound ? "application/octet-stream" : "application/json" },
-                    body: sound ? body : JSON.stringify(body || {})
-                });
-            } catch (_) {
-                throw new Error("I can't reach devan-server.");
-            }
-            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "HTTP " + res.status);
-            return res;
-        },
+        post: voicePost,
         async ask(text, onText) {
             while (isProcessing && call.on) await sleep(200);       // the main chat may be busy with a thread's result
             if (!call.on) return;

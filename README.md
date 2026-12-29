@@ -102,7 +102,9 @@ Tap **Call** next to Send to talk with Umbra out loud, in the main chat. Interru
 - 30 seconds after the last words, or when you say "goodbye", Umbra goes on standby. Say "hey Umbra" to go on.
 - Speech is turned into text on the host PC (Parakeet, through sherpa-onnx) and nothing said on standby is kept
   or sent on. What you say to Umbra goes to Claude as text.
-- The voice also comes from the host PC (Pocket TTS). It copies the short recording in `UMBRA_VOICE`.
+- The voice also comes from the host PC (Pocket TTS), which copies a short recording. To add a voice, put a 16-bit
+  wav file of 5 to 20 seconds in `%LOCALAPPDATA%\Umbra\voice\voices`; its file name is its name in the menu. Pick one
+  under **Umbra's voice** and tap **Try** to hear it. Only use a voice whose owner agrees.
 - `start_console.bat` downloads the models once, about 580 MB, into `%LOCALAPPDATA%\Umbra\voice`.
 - Approving a command or a change still takes a tap on the screen.
 - An iPhone only lets a page listen while the page is open and the screen is on. A shortcut that opens
