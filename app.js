@@ -20,6 +20,9 @@
     const saveHostBtn = document.getElementById("save-host-btn");
     const modelSelect = document.getElementById("model-select");
     const claudeBar = document.getElementById("claude-bar");
+    const callBtn = document.getElementById("call-btn");
+    const callBar = document.getElementById("call-bar");
+    const callState = document.getElementById("call-state");
     const threadList = document.getElementById("thread-list");
     const claudeSpent = document.getElementById("claude-spent");
     const conversationSelect = document.getElementById("conversation-select");
@@ -218,6 +221,7 @@
         const claude = modelSelect.value.startsWith("claude:");
         if (claude === usingClaude) return;
         usingClaude = claude;
+        if (!claude && call.on) call.stop();
         if (followed) stopFollowing();
         claudeBar.classList.toggle("hidden", !claude);
         drawThreads();
@@ -228,6 +232,8 @@
             return;
         }
         await listConversations();
+        // The address with #call (an iPhone shortcut, for example) starts a call right away.
+        if (location.hash === "#call") { history.replaceState(null, "", location.pathname); startCall(); }
         if (conversationId) await openConversation(conversationId);
         watchThreads();
     }
@@ -317,14 +323,16 @@
         const text = document.createElement("div");
         text.className = "approval-text";
         text.textContent = a.text;
-        const buttons = [["Allow", true, "btn-primary"], ["Refuse", false, "btn-secondary"]].map(([label, allow, cls]) => {
+        const choices = [["Allow", true, "btn-primary"], ["Refuse", false, "btn-secondary"]];
+        if (a.web) choices.splice(1, 0, ["Allow all web pages for this job", true, "btn-secondary", true]);
+        const buttons = choices.map(([label, allow, cls, all_web]) => {
             const b = document.createElement("button");
             b.textContent = label;
             b.className = cls;
             b.addEventListener("click", async () => {
                 buttons.forEach(x => { x.disabled = true; });
                 try {
-                    await authCall("/claude/approve", "POST", { id: a.id, allow }, sessionToken);
+                    await authCall("/claude/approve", "POST", { id: a.id, allow, all_web }, sessionToken);
                 } catch (e) {
                     appendSystemMessage(e.message);
                     if (e.status !== 410) buttons.forEach(x => { x.disabled = false; });
@@ -334,6 +342,16 @@
         });
         card.append("Claude asks to:", text, ...buttons);
         chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    // Results of threads are read aloud during a call.
+    let resultsSeen = null;
+    function announceResults(messages) {
+        const results = messages.filter(m => m.role === "thread");
+        if (call.on && resultsSeen !== null) {
+            results.slice(resultsSeen).forEach(m => call.speak(m.text.length > 400 ? m.text.slice(0, 400) + ". The rest is on the screen." : m.text));
+        }
+        resultsSeen = results.length;
     }
 
     // Draw a saved conversation, and keep drawing it while Claude is still working on it.
@@ -364,7 +382,7 @@
                 const now = JSON.stringify(d);
                 if (now !== last) {
                     last = now;
-                    if (id === MAIN_CHAT) mainSeen = d.last;
+                    if (id === MAIN_CHAT) { mainSeen = d.last; announceResults(d.messages); }
                     chatLog.replaceChildren();
                     d.messages.forEach(m => appendMessage(m.role, m.text));
                     d.approvals.forEach(appendApproval);
@@ -379,7 +397,7 @@
         }
     }
 
-    async function sendToClaude(text) {
+    async function sendToClaude(text, onText) {       // onText: said in a call, so the answer is read aloud
         if (!text.trim() || isProcessing) return;
         setBusy(true);
         appendMessage("user", text);
@@ -388,7 +406,7 @@
             const res = await fetch(`${CONSOLE_HOST}/claude/chat`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": "Bearer " + sessionToken },
-                body: JSON.stringify({ text, mode: modelSelect.value.slice(7), conversation: conversationId || undefined })
+                body: JSON.stringify({ text, mode: modelSelect.value.slice(7), conversation: conversationId || undefined, spoken: !!onText })
             });
             if (!res.ok) {
                 const d = await res.json().catch(() => ({}));
@@ -400,24 +418,79 @@
                 else if (e.type === "text") {
                     if (!reply) reply = appendMessage("assistant", "");
                     reply.textContent += e.text;
+                    if (onText) onText(e.text);
                     chatLog.scrollTop = chatLog.scrollHeight;
                 }
                 else if (e.type === "tool" || e.type === "model") { reply = null; appendMessage("tool", e.text); }
-                else if (e.type === "approval") { reply = null; appendApproval(e); }
+                else if (e.type === "approval") {
+                    reply = null;
+                    appendApproval(e);
+                    if (onText) onText("\nI need your OK on the screen first.\n");
+                }
                 else if (e.type === "approval_done") {
                     const card = chatLog.querySelector(`[data-approval="${e.id}"]`);
                     if (card) card.replaceChildren(e.text);
                 }
-                else if (e.type === "error") appendMessage("error", e.text);
+                else if (e.type === "error") {
+                    appendMessage("error", e.text);
+                    if (onText && e.text !== "Stopped.") onText("\n" + e.text + "\n");
+                }
                 else if (e.type === "done") { finished = true; showSpent(e); }
             });
         } catch (e) {
             if (!started) appendMessage("error", e.message);
+            if (onText && !started) onText("\n" + e.message + "\n");
         } finally {
             setBusy(false);
         }
         if (started && !finished) await openConversation(conversationId);   // stream lost, Claude still working
         if (started) { await listConversations(); mainSeen = null; watchThreads(); }
+    }
+
+    // --- 4. Calls (see call.js) ---
+    const CALL_STATES = {
+        off: "", starting: "Starting the call...", listening: "Listening", thinking: "Thinking...",
+        speaking: "Speaking", standby: 'On standby. Say "hey Umbra".'
+    };
+
+    const call = createCall({
+        async post(path, body) {
+            const sound = body instanceof ArrayBuffer;
+            let res;
+            try {
+                res = await fetch(CONSOLE_HOST + path, {
+                    method: "POST",
+                    headers: { "Authorization": "Bearer " + sessionToken, "Content-Type": sound ? "application/octet-stream" : "application/json" },
+                    body: sound ? body : JSON.stringify(body || {})
+                });
+            } catch (_) {
+                throw new Error("I can't reach devan-server.");
+            }
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "HTTP " + res.status);
+            return res;
+        },
+        async ask(text, onText) {
+            while (isProcessing && call.on) await sleep(200);       // the main chat may be busy with a thread's result
+            if (!call.on) return;
+            if (conversationId !== MAIN_CHAT) await openConversation(MAIN_CHAT);
+            await sendToClaude(text, onText);
+        },
+        stopReply() {
+            authCall("/claude/stop", "POST", { conversation: MAIN_CHAT }, sessionToken).catch(() => {});
+        },
+        show(state, note) {
+            callBar.className = "call-bar " + state + (state === "off" ? " hidden" : "");
+            callState.textContent = note || CALL_STATES[state];
+            callBtn.classList.toggle("hidden", state !== "off");
+            if (state === "off" && note) appendSystemMessage(note);
+        }
+    });
+
+    async function startCall() {
+        if (!usingClaude) { appendSystemMessage("Choose Claude in the menu at the top to call Umbra."); return; }
+        const started = call.start();
+        if (conversationId !== MAIN_CHAT) openConversation(MAIN_CHAT);
+        await started;
     }
 
     // One JSON object per line, but a network chunk can end mid-line: keep the rest for the next one.
@@ -435,7 +508,7 @@
         }
     }
 
-    // --- 4. Ollama (private) ---
+    // --- 5. Ollama (private) ---
     async function sendToOllama(userText) {
         if (!userText.trim() || isProcessing) return;
         setBusy(true);
@@ -478,7 +551,7 @@
         }
     }
 
-    // --- 5. Remote console (authenticated /exec on the host server) ---
+    // --- 6. Remote console (authenticated /exec on the host server) ---
     function termPrint(text, cls) {
         if (!termLog) return;
         const div = document.createElement("div");
@@ -820,7 +893,9 @@
 
     // --- Event Listeners ---
     githubLoginBtn.addEventListener("click", startDeviceFlow);
-    logoutBtn.addEventListener("click", logout);
+    logoutBtn.addEventListener("click", () => { call.stop(); logout(); });
+    callBtn.addEventListener("click", startCall);
+    document.getElementById("hang-up-btn").addEventListener("click", () => call.stop());
     modelSelect.addEventListener("change", () => {
         localStorage.setItem("umbra_model", modelSelect.value);
         modelChanged();

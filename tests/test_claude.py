@@ -58,9 +58,14 @@ class FakeClient:
         if self.text.startswith("run "):
             answer = await self.options.can_use_tool("Bash", {"command": self.text[4:]}, ToolPermissionContext())
             reply = "ran" if isinstance(answer, PermissionResultAllow) else "not run"
+        if self.text.startswith("open "):
+            for url in self.text.split()[1:]:
+                answer = await self.options.can_use_tool("WebFetch", {"url": url}, ToolPermissionContext())
+                reply = "opened" if isinstance(answer, PermissionResultAllow) else "not opened"
+        subtype = "error_max_budget_usd" if self.text.startswith("costly") else "success"
         yield StreamEvent(uuid="u", session_id="s1",
                           event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": reply}})
-        yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
+        yield ResultMessage(subtype=subtype, duration_ms=1, duration_api_ms=1, is_error=subtype != "success", num_turns=1,
                             session_id="s1", total_cost_usd=FakeClient.total)
 
 
@@ -264,6 +269,25 @@ class ClaudeTest(unittest.TestCase):
         with mock.patch.object(claude_brain, "DATA_DIR", old.name):
             d = self.call("GET", "/claude/conversations")[1]["conversations"]
         self.assertEqual([c["title"] for c in d], [claude_brain.MAIN_TITLE, "old chat"])
+
+    def test_a_thread_that_reaches_its_limit_still_reports_what_it_has(self):
+        self.chat("start researcher no costly search", conversation="main")
+        self.wait_for(lambda: self.main_chat()[-1][0] == "thread")
+        self.assertIn("may be incomplete.\nhello", self.main_chat()[-1][1])
+        self.assertEqual((FakeClient.seen[-1].model, FakeClient.seen[-1].tools), (claude_brain.MODELS["quick"], []))
+        self.assertEqual(self.chat("costly question")[-2]["type"], "error")      # an ordinary chat just stops
+
+    def test_all_web_pages_of_one_job_can_be_allowed_at_once(self):
+        with self.open("POST", "/claude/chat", {"text": "open a b c", "mode": "quick"}) as r:
+            events = []
+            for line in r:
+                events.append(json.loads(line))
+                if events[-1]["type"] == "approval":
+                    self.assertTrue(events[-1]["web"])
+                    self.call("POST", "/claude/approve", {"id": events[-1]["id"], "allow": True, "all_web": True})
+        self.assertEqual(([e["type"] for e in events].count("approval"), self.said(events)), (1, "opened"))
+        # Commands still ask, and so does the next job.
+        self.assertIn("approval", [e["type"] for e in self.chat("open a", on_approval=False)])
 
     def test_monthly_limit(self):
         with mock.patch.object(claude_brain, "MONTHLY_LIMIT", 0.2):

@@ -490,6 +490,19 @@ select:focus, input[type="text"]:focus {
 
 .claude-bar { flex-wrap: wrap; }
 .claude-bar select { flex: 1; min-width: 11rem; }
+.call-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+}
+.call-bar.hidden { display: none; }
+.call-bar button { width: auto; flex-shrink: 0; }
+.call-bar.listening { border-color: var(--status-listening); }
+.call-bar.speaking { border-color: var(--accent-gold); }
 .thread-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .thread-chip {
     width: auto;
