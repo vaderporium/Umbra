@@ -4,12 +4,13 @@ Every address needs a signed-in Umbra session (see umbra_auth.py).
 
     POST /voice/warm                   -> {"ok": true}, after loading the models (slow the first time)
     POST /voice/hear  16 kHz mono 16-bit samples -> {"text": "..."}   empty when nobody spoke
-    POST /voice/say   {"text": "..."}  -> audio/wav
+    POST /voice/say   {"text": "...", "voice"?} -> audio/wav, in the chosen voice unless another one is named
+    POST /voice/voices {"choose"?}     -> {"voices": [name], "chosen"}
 
 Nothing that is said is saved here. The page decides what goes on to Claude (see call.js).
 
-The voice is copied from the short recording in UMBRA_VOICE. The default is Finch from DoTell when that
-file is on this PC, otherwise the sample that comes with the speech model.
+The speech model copies the voice of a short recording, including how lively it sounds. The voices to choose from
+are the 16-bit wav files in FOLDER\\voices; without any, it uses the sample that comes with the model.
 
 Run "python voice.py" once to download the models (about 580 MB) into FOLDER.
 """
@@ -44,7 +45,7 @@ DOWNLOADS = {       # name in FOLDER -> address, SHA-256
             "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"),
     VAD: (RELEASES + "asr-models/" + VAD,
           "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")}
-FINCH = r"C:\Users\devan\DoTell-Godot\data\voice\refs_v2\finch.wav"
+CLIP_SECONDS = 20
 THREADS = 4
 RATE = 16000
 MAX_SECONDS = 30
@@ -52,6 +53,7 @@ MAX_CHARS = 600
 
 _lock = threading.Lock()        # one job at a time: more would only slow each other down
 _models = None
+_styles = {}            # voice name -> settings for the speech model
 
 
 def _in(folder, name):
@@ -89,12 +91,36 @@ def _load():
                 text_conditioner=_in(MOUTH, "text_conditioner.onnx"), vocab_json=_in(MOUTH, "vocab.json"),
                 token_scores_json=_in(MOUTH, "token_scores.json")),
             num_threads=THREADS)))
-        voice = os.environ.get("UMBRA_VOICE") or (FINCH if os.path.exists(FINCH) else _in(MOUTH, "test_wavs/bria.wav"))
-        style = s.GenerationConfig()
-        style.reference_audio, style.reference_sample_rate = _read_wav(voice)
-        style.num_steps = 2
-        _models = ears, mouth, style
+        _models = ears, mouth
     return _models
+
+
+def voices():
+    """The recordings in the voices folder, by file name without .wav."""
+    try:
+        return sorted(f[:-4] for f in os.listdir(os.path.join(FOLDER, "voices")) if f.lower().endswith(".wav"))
+    except OSError:
+        return []
+
+
+def chosen():
+    try:
+        with open(os.path.join(FOLDER, "chosen.txt"), encoding="utf-8") as f:
+            voice = f.read().strip()
+    except OSError:
+        voice = None
+    there = voices()
+    return voice if voice in there else (there or [None])[0]
+
+
+def _style(voice):
+    if voice not in _styles:
+        style = sherpa_onnx.GenerationConfig()
+        samples, rate = _read_wav(_in("voices", voice + ".wav") if voice else _in(MOUTH, "test_wavs/bria.wav"))
+        style.reference_audio, style.reference_sample_rate = samples[:rate * CLIP_SECONDS], rate
+        style.num_steps = 2
+        _styles[voice] = style
+    return _styles[voice]
 
 
 def _has_speech(samples):
@@ -128,10 +154,9 @@ def speakable(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def say(text):
+def say(text, voice=None):
     with _lock:
-        _, mouth, style = _load()
-        audio = mouth.generate(text, style)
+        audio = _load()[1].generate(text, _style(voice or chosen()))
     samples = np.asarray(audio.samples, np.float32)
     samples = samples * (0.9 / max(0.05, float(np.abs(samples).max(initial=0))))       # voices differ in loudness
     out = io.BytesIO()
@@ -163,19 +188,31 @@ def handle(handler, path):
     if path == "/voice/warm":
         with _lock:
             _load()
+            _style(chosen())
         handler._json(200, {"ok": True})
     elif path == "/voice/hear":
         handler._json(200, {"text": hear(body[:len(body) // 2 * 2])})
-    elif path == "/voice/say":
+    elif path in ("/voice/say", "/voice/voices"):
         try:
-            text = json.loads(body)["text"]
-        except (ValueError, KeyError, TypeError):
-            text = None
+            data = json.loads(body or b"{}")
+        except ValueError:
+            data = None
+        voice = data.get("voice", data.get("choose")) if isinstance(data, dict) else None
+        if not isinstance(data, dict) or (voice is not None and voice not in voices()):
+            handler._json(400, {"error": "unknown voice or invalid JSON"})
+            return True
+        if path == "/voice/voices":
+            if voice:
+                with open(os.path.join(FOLDER, "chosen.txt"), "w", encoding="utf-8") as f:
+                    f.write(voice)
+            handler._json(200, {"voices": voices(), "chosen": chosen()})
+            return True
+        text = data.get("text")
         text = speakable(text)[:MAX_CHARS] if isinstance(text, str) else ""
         if not re.search(r"\w", text):
             handler._json(400, {"error": "nothing to say"})
             return True
-        sound = say(text)
+        sound = say(text, voice)
         handler.send_response(200)
         handler._cors()
         handler.send_header("Content-Type", "audio/wav")
@@ -190,7 +227,7 @@ def handle(handler, path):
 
 def download():
     """Fetch what is missing, and check each file as it was saved."""
-    os.makedirs(FOLDER, exist_ok=True)
+    os.makedirs(os.path.join(FOLDER, "voices"), exist_ok=True)
     for name, (address, expected) in DOWNLOADS.items():
         target = os.path.join(FOLDER, name)
         if os.path.exists(target):

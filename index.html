@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UMBRA // Vaderporium Console</title>
-    <link rel="stylesheet" href="styles.css?v=15">
+    <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
 
@@ -44,6 +44,12 @@
             <label for="ollama-host-input">Ollama Host:</label>
             <input type="text" id="ollama-host-input" placeholder="https://devan-server.tail56690d.ts.net">
             <button id="save-host-btn" class="btn-secondary">Connect</button>
+        </div>
+
+        <div id="voice-bar" class="endpoint-bar hidden">
+            <label for="voice-select">Umbra's voice:</label>
+            <select id="voice-select"></select>
+            <button id="voice-try-btn" type="button" class="btn-secondary">Try</button>
         </div>
 
         <section id="gpu-panel" class="gpu-panel" aria-label="GPU status">
@@ -132,8 +138,8 @@
         </form>
     </main>
 
-    <script src="app.config.js?v=15"></script>
-    <script src="call.js?v=15"></script>
-    <script src="app.js?v=15"></script>
+    <script src="app.config.js?v=16"></script>
+    <script src="call.js?v=16"></script>
+    <script src="app.js?v=16"></script>
 </body>
 </html>
