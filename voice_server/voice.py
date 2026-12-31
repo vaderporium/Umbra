@@ -46,6 +46,7 @@ DOWNLOADS = {       # name in FOLDER -> address, SHA-256
     VAD: (RELEASES + "asr-models/" + VAD,
           "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")}
 CLIP_SECONDS = 20
+LEAD = "Okay. "
 THREADS = 4
 RATE = 16000
 MAX_SECONDS = 30
@@ -154,10 +155,42 @@ def speakable(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _cut_lead(samples, rate):
+    """Drop the LEAD word: returns the rest, or None when there is no clear pause after it."""
+    n = rate // 100                                             # 10 ms frames
+    if len(samples) < n:
+        return None
+    rms = np.sqrt((samples[:len(samples) // n * n].reshape(-1, n) ** 2).mean(1))
+    loud = rms > 0.05 * rms.max()
+    if not loud.any():
+        return None
+    i = int(np.argmax(loud)) + 30                               # LEAD lasts at least 300 ms
+    while i < min(150, len(loud)):                              # the pause must start within 1.5 s
+        if loud[i]:
+            i += 1
+            continue
+        end = i
+        while end < len(loud) and not loud[end]:
+            end += 1
+        if end == len(loud):
+            return None
+        if end - i >= 5:                                        # 50 ms of quiet
+            rest = samples[(end - 3) * n:].copy()
+            rest[:n // 2] *= np.linspace(0, 1, n // 2, dtype=rest.dtype)
+            return rest
+        i = end
+    return None
+
+
 def say(text, voice=None):
+    # The speech model swallows a soft first sound ("Hello" became "So"), so it says LEAD first, which is cut off.
     with _lock:
-        audio = _load()[1].generate(text, _style(voice or chosen()))
-    samples = np.asarray(audio.samples, np.float32)
+        mouth, style = _load()[1], _style(voice or chosen())
+        audio = mouth.generate(LEAD + text, style)
+        samples = _cut_lead(np.asarray(audio.samples, np.float32), audio.sample_rate)
+        if samples is None:
+            audio = mouth.generate(text, style)
+            samples = np.asarray(audio.samples, np.float32)
     samples = samples * (0.9 / max(0.05, float(np.abs(samples).max(initial=0))))       # voices differ in loudness
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
