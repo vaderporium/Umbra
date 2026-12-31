@@ -164,8 +164,8 @@ def _cut_lead(samples, rate):
     loud = rms > 0.05 * rms.max()
     if not loud.any():
         return None
-    i = int(np.argmax(loud)) + 30                               # LEAD lasts at least 300 ms
-    while i < min(150, len(loud)):                              # the pause must start within 1.5 s
+    start = i = int(np.argmax(loud))
+    while i < min(start + 150, len(loud)):                      # the pause must begin within 1.5 s
         if loud[i]:
             i += 1
             continue
@@ -174,7 +174,7 @@ def _cut_lead(samples, rate):
             end += 1
         if end == len(loud):
             return None
-        if end - i >= 5:                                        # 50 ms of quiet
+        if end - i >= 5 and end - start >= 30:                  # 50 ms of quiet, and not the one inside "O-kay"
             rest = samples[(end - 3) * n:].copy()
             rest[:n // 2] *= np.linspace(0, 1, n // 2, dtype=rest.dtype)
             return rest

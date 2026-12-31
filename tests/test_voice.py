@@ -93,8 +93,8 @@ class VoiceTest(unittest.TestCase):
         def generate(text, style):
             said.append(text)
             tone = lambda seconds, level: [level] * int(24000 * seconds)        # noqa: E731
-            lead = tone(.1, .5) + tone(.03, 0) + tone(.3, .5) + tone(.2, 0) if text.startswith("Okay. ") else []
-            return types.SimpleNamespace(samples=lead + tone(1, .25), sample_rate=24000)
+            lead = tone(.1, .5) + tone(.06, 0) + tone(.1, .5) + tone(.08, 0) if text.startswith("Okay. ") else []
+            return types.SimpleNamespace(samples=lead + tone(.1, .25) + tone(.06, 0) + tone(.84, .25), sample_rate=24000)
 
         with mock.patch.object(self.mouth, "generate", generate):
             sound = self.post("/voice/say", b'{"text": "Hello"}')[1]
